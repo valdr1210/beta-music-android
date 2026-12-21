@@ -2,6 +2,9 @@ package com.bettermusic.app.data
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -16,6 +19,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.security.MessageDigest
+import java.util.Locale
 
 data class HomeFeed(
     val chips: List<String> = emptyList(),
@@ -1025,6 +1029,76 @@ object InnerTubeClient {
                 durationText = durationText,
             )
         }.distinctBy { it.videoId }
+    }
+
+    /**
+     * Multi-seed Better Music Mix engine (v1.1.0):
+     * Queries several distinct seed radios in parallel, round-robin interleaves them,
+     * deduplicates tracks, enforces artist cooldown (no repeat within 3 songs), and caps
+     * each artist so one single-song radio never dominates the queue.
+     */
+    suspend fun fetchMultiSeedMix(
+        seedVideoIds: List<String>,
+        excludeIds: Set<String> = emptySet(),
+        cookie: String? = null,
+        hl: String = "ru",
+        gl: String = "RU",
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val uniqueSeeds = seedVideoIds.filter { it.isNotBlank() }.distinct().take(4)
+        if (uniqueSeeds.isEmpty()) return@withContext emptyList()
+        val buckets = coroutineScope {
+            uniqueSeeds.map { seed ->
+                async {
+                    runCatching {
+                        fetchMixRecommendations(seed, cookie = cookie, hl = hl, gl = gl)
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll()
+        }.filter { it.isNotEmpty() }
+        if (buckets.isEmpty()) return@withContext emptyList()
+
+        val seen = excludeIds.toMutableSet()
+        val maxLen = buckets.maxOf { it.size }
+        val flat = mutableListOf<Track>()
+        for (i in 0 until maxLen) {
+            for (bucket in buckets) {
+                if (i >= bucket.size) continue
+                val tr = bucket[i]
+                if (seen.add(tr.videoId)) {
+                    flat.add(tr)
+                }
+            }
+        }
+
+        val remaining = flat.toMutableList()
+        val merged = mutableListOf<Track>()
+        val artistCounts = mutableMapOf<String, Int>()
+        val lastArtists = ArrayDeque<String>()
+
+        while (remaining.isNotEmpty()) {
+            var pickIdx = remaining.indexOfFirst { tr ->
+                val a = tr.artist.trim().lowercase(Locale.ROOT)
+                if (a.isEmpty()) return@indexOfFirst true
+                if ((artistCounts[a] ?: 0) >= 3) return@indexOfFirst false
+                a !in lastArtists
+            }
+            if (pickIdx == -1) {
+                pickIdx = remaining.indexOfFirst { tr ->
+                    val a = tr.artist.trim().lowercase(Locale.ROOT)
+                    a.isEmpty() || (artistCounts[a] ?: 0) < 3
+                }
+            }
+            if (pickIdx == -1) break
+            val picked = remaining.removeAt(pickIdx)
+            merged.add(picked)
+            val a = picked.artist.trim().lowercase(Locale.ROOT)
+            if (a.isNotEmpty()) {
+                artistCounts[a] = (artistCounts[a] ?: 0) + 1
+                lastArtists.addLast(a)
+                if (lastArtists.size > 3) lastArtists.removeFirst()
+            }
+        }
+        merged
     }
 
     private fun plainRunsText(node: JsonElement?): String {

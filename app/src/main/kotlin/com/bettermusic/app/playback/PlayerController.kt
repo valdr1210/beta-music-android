@@ -533,9 +533,9 @@ class PlayerController(context: Context) {
         val fresh = extraTracks.filter { it.videoId !in existingIds && it.videoId !in recentIds }
         if (fresh.isEmpty()) return
         val updated = s.queue.toMutableList()
-        // Insert discovery tracks starting 2 songs after current so the user hears new music right away
+        // Insert discovery tracks starting 2 songs after current, preserving multi-seed artist spacing
         val insertAt = (s.queueIndex + 2).coerceAtMost(updated.size)
-        updated.addAll(insertAt, fresh.shuffled())
+        updated.addAll(insertAt, fresh)
         _state.value = s.copy(queue = updated)
     }
 

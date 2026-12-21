@@ -402,10 +402,22 @@ private fun BetterMusicApp(
                         },
                         onStartMix = { starter, queue ->
                             playerController.playTrack(starter, queue) { settingsStore.recordHistory(it) }
-                            val recentIds = history.take(20).mapTo(mutableSetOf()) { it.videoId }
+                            val recentIds = history.take(30).mapTo(mutableSetOf()) { it.videoId }
+                            val seedCandidates = (listOf(starter) + queue + likedTracks.shuffled() + history.drop(3).shuffled())
+                                .distinctBy { it.videoId }
+                            val seeds = mutableListOf<String>()
+                            val usedArtists = mutableSetOf<String>()
+                            for (tr in seedCandidates) {
+                                if (seeds.size >= 4) break
+                                val a = tr.artist.trim().lowercase(java.util.Locale.ROOT)
+                                if (a.isNotEmpty() && a in usedArtists) continue
+                                seeds.add(tr.videoId)
+                                if (a.isNotEmpty()) usedArtists.add(a)
+                            }
                             scope.launch {
-                                val related = InnerTubeClient.fetchMixRecommendations(
-                                    seedVideoId = starter.videoId,
+                                val related = InnerTubeClient.fetchMultiSeedMix(
+                                    seedVideoIds = seeds,
+                                    excludeIds = recentIds + starter.videoId,
                                     cookie = authCookie,
                                     hl = hl,
                                     gl = gl,
