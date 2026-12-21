@@ -8,7 +8,7 @@ android {
   namespace = "com.bettermusic.app"
   compileSdk = 36
   defaultConfig {
-    applicationId = "com.bettermusic.app"
+    applicationId = "com.mmsalww.dev.bettermusic"
     minSdk = 26
     targetSdk = 36
     versionCode = 1
