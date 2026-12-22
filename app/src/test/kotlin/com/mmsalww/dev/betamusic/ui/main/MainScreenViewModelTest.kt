@@ -19,7 +19,7 @@ class MainScreenViewModelTest {
   fun appLanguage_resolvesKnownAndFallbackCodes() {
     assertEquals(AppLanguage.EN, AppLanguage.fromCode("en_US"))
     assertEquals(AppLanguage.JA, AppLanguage.fromCode("ja_JP"))
-    assertEquals(AppLanguage.RU, AppLanguage.fromCode("unknown_CODE"))
+    assertEquals(AppLanguage.EN, AppLanguage.fromCode("unknown_CODE"))
   }
 
   @Test

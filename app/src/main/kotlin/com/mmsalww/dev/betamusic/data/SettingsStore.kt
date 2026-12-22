@@ -90,7 +90,8 @@ class SettingsStore(context: Context) {
         gruvboxAccent = prefs.getString("gruvbox_accent", "yellow") ?: "yellow",
         darkMode = prefs.getBoolean("dark_mode", true),
         dynamicColor = prefs.getBoolean("dynamic_color", false),
-        language = prefs.getString("language", "ru_RU") ?: "ru_RU",
+        language = prefs.getString("language", null)
+            ?: com.mmsalww.dev.betamusic.ui.i18n.AppLanguage.systemDefault().code,
         sponsorBlockEnabled = prefs.getBoolean("sponsor_block", true),
         sponsorCategories = prefs.getStringSet(
             "sponsor_categories",

@@ -11,7 +11,24 @@ enum class AppLanguage(val code: String, val label: String) {
     JA("ja_JP", "日本語");
 
     companion object {
-        fun fromCode(code: String?): AppLanguage = entries.firstOrNull { it.code == code } ?: RU
+        fun systemDefault(): AppLanguage {
+            val lang = java.util.Locale.getDefault().language.lowercase(java.util.Locale.ROOT)
+            return when (lang) {
+                "ru" -> RU
+                "en" -> EN
+                "zh" -> ZH
+                "de" -> DE
+                "fr" -> FR
+                "es" -> ES
+                "pt" -> PT
+                "ja" -> JA
+                else -> EN
+            }
+        }
+
+        fun fromCode(code: String?): AppLanguage =
+            if (code.isNullOrBlank()) systemDefault()
+            else entries.firstOrNull { it.code == code } ?: EN
     }
 }
 

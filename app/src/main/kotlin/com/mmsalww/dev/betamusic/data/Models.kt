@@ -88,7 +88,7 @@ data class AppSettings(
     val gruvboxAccent: String = "yellow",
     val darkMode: Boolean = true,
     val dynamicColor: Boolean = false,
-    val language: String = "ru_RU",
+    val language: String = com.mmsalww.dev.betamusic.ui.i18n.AppLanguage.systemDefault().code,
     val sponsorBlockEnabled: Boolean = true,
     val sponsorCategories: Set<String> = setOf("sponsor", "selfpromo", "interaction"),
     val syncedLyricsEnabled: Boolean = true,
