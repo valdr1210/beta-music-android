@@ -53,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -108,6 +110,8 @@ class MainActivity : ComponentActivity() {
 private fun BetterMusicApp(viewModel: MainViewModel) {
     val settingsStore = viewModel.settingsStore
     val playerController = viewModel.playerController
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by settingsStore.settings.collectAsStateWithLifecycle()
@@ -157,10 +161,19 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
     }
 
     BackHandler(enabled = ui.selectedAlbum != null || ui.selectedArtist != null) {
+        keyboardController?.hide()
+        focusManager.clearFocus()
         if (ui.selectedAlbum != null) {
             viewModel.clearSelectedAlbum()
         } else {
             viewModel.clearSelectedArtist()
+        }
+    }
+
+    LaunchedEffect(ui.activeTab, ui.selectedArtist?.browseId, ui.selectedAlbum?.browseId, ui.showNowPlaying) {
+        if (ui.activeTab != 1 || ui.selectedArtist != null || ui.selectedAlbum != null || ui.showNowPlaying) {
+            keyboardController?.hide()
+            focusManager.clearFocus()
         }
     }
 

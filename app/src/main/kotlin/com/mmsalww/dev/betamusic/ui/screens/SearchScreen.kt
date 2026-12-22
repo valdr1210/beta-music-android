@@ -37,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +65,8 @@ fun SearchScreen(
     onToggleLike: (Track) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     Column(modifier = modifier.fillMaxSize()) {
         OutlinedTextField(
             value = query,
@@ -93,7 +97,13 @@ fun SearchScreen(
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                    onSearch()
+                },
+            ),
         )
 
         when {
@@ -130,7 +140,11 @@ fun SearchScreen(
                     items(results.artists, key = { "artist_${it.browseId}" }) { artist ->
                         ArtistRow(
                             artist = artist,
-                            onClick = { onArtistClick(artist) },
+                            onClick = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                                onArtistClick(artist)
+                            },
                         )
                     }
                 }
@@ -139,7 +153,11 @@ fun SearchScreen(
                         track = track,
                         isCurrent = track.videoId == currentVideoId,
                         isLiked = track.videoId in likedIds,
-                        onClick = { onPlayTrack(track, results.tracks) },
+                        onClick = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onPlayTrack(track, results.tracks)
+                        },
                         onToggleLike = { onToggleLike(track) },
                     )
                 }

@@ -104,7 +104,7 @@ object LyricsClient {
     }
 
     private fun getJsonString(url: String): String? =
-        HttpClient.getString(url, mapOf("User-Agent" to "BetaMusicAndroid/1.3.0"))
+        HttpClient.getString(url, mapOf("User-Agent" to "BetaMusicAndroid/1.3.1"))
 
     internal fun parseLrc(lrc: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()
