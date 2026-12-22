@@ -13,12 +13,19 @@ import com.mmsalww.dev.betamusic.data.SearchResults
 import com.mmsalww.dev.betamusic.data.SettingsStore
 import com.mmsalww.dev.betamusic.data.Track
 import com.mmsalww.dev.betamusic.playback.PlayerController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Request
 import java.util.Locale
 
 private val vmSplitArtistRegex = Regex("""\s+(?:и|&|x|feat\.?|ft\.?)\s+|,\s*""", RegexOption.IGNORE_CASE)
@@ -45,6 +52,7 @@ data class AppUiState(
     val mixUsedSeeds: Set<String> = emptySet(),
     val mixRefilling: Boolean = false,
     val didRestoreLastTrack: Boolean = false,
+    val updateTag: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -60,6 +68,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var artistByNameJob: Job? = null
     private var albumJob: Job? = null
     private var authJob: Job? = null
+    private var updateChecked = false
+
+    fun checkForUpdate() {
+        if (updateChecked) return
+        updateChecked = true
+        viewModelScope.launch {
+            val tag = withContext(Dispatchers.IO) {
+                runCatching {
+                    val app = getApplication<Application>()
+                    val localVer = app.packageManager
+                        .getPackageInfo(app.packageName, 0)
+                        .versionName ?: "1.2.1"
+                    val req = Request.Builder()
+                        .url("https://api.github.com/repos/valdr1210/beta-music-android/releases/latest")
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "BetaMusicAndroid/$localVer")
+                        .build()
+                    com.mmsalww.dev.betamusic.data.HttpClient.client.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@use null
+                        val body = res.body?.string() ?: return@use null
+                        val remoteTag = Json.parseToJsonElement(body)
+                            .jsonObject["tag_name"]?.jsonPrimitive?.contentOrNull
+                            ?: return@use null
+                        if (isNewerSemver(remoteTag, localVer)) remoteTag else null
+                    }
+                }.getOrNull()
+            }
+            if (tag != null) {
+                _uiState.update { it.copy(updateTag = tag) }
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        _uiState.update { it.copy(updateTag = null) }
+    }
+
+    private fun isNewerSemver(remote: String, local: String): Boolean {
+        val rParts = remote.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
+        val lParts = local.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until 3) {
+            val rv = rParts.getOrElse(i) { 0 }
+            val lv = lParts.getOrElse(i) { 0 }
+            if (rv != lv) return rv > lv
+        }
+        return false
+    }
 
     fun setActiveTab(tab: Int, clearOverlays: Boolean = true) {
         _uiState.update {
