@@ -4,8 +4,9 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import com.mmsalww.dev.betamusic.data.Track
 import com.mmsalww.dev.betamusic.ui.components.TrackRow
 import com.mmsalww.dev.betamusic.ui.i18n.UiStrings
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
     strings: UiStrings,
@@ -56,9 +58,9 @@ fun LibraryScreen(
                 color = MaterialTheme.colorScheme.onBackground,
             )
             if (likedTracks.isNotEmpty()) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilledTonalButton(onClick = { onPlayTrack(likedTracks.first(), likedTracks) }) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
@@ -97,7 +99,7 @@ fun LibraryScreen(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 100.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(likedTracks, key = { it.videoId }) { track ->

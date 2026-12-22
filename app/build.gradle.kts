@@ -20,8 +20,8 @@ android {
     applicationId = "com.mmsalww.dev.betamusic"
     minSdk = 26
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.2.2"
+    versionCode = 6
+    versionName = "1.3.0"
   }
 
   signingConfigs {
@@ -39,10 +39,10 @@ android {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = if (keystorePropsFile.exists()) {
-        signingConfigs.getByName("release")
+      if (keystorePropsFile.exists()) {
+        signingConfig = signingConfigs.getByName("release")
       } else {
-        signingConfigs.getByName("debug")
+        throw GradleException("Missing keystore.properties for release signing. Create it outside VCS.")
       }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }

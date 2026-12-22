@@ -71,14 +71,39 @@ class SettingsStore(context: Context) {
         }
     }
 
-    private val _authCookie = MutableStateFlow(prefs.getString("auth_cookie", null)?.takeIf { it.isNotBlank() })
+    private fun loadSecret(encKey: String, legacyPlainKey: String): String? {
+        val enc = prefs.getString(encKey, null)
+        if (!enc.isNullOrBlank()) {
+            return SecretBox.decrypt(enc)
+        }
+        val legacy = prefs.getString(legacyPlainKey, null)?.takeIf { it.isNotBlank() } ?: return null
+        val sealed = SecretBox.encrypt(legacy)
+        if (sealed != null) {
+            prefs.edit().putString(encKey, sealed).remove(legacyPlainKey).apply()
+        }
+        return legacy
+    }
+
+    private fun saveSecret(encKey: String, legacyPlainKey: String, value: String?) {
+        val clean = value?.trim()?.takeIf { it.isNotEmpty() }
+        if (clean == null) {
+            prefs.edit().remove(encKey).remove(legacyPlainKey).apply()
+        } else {
+            val sealed = SecretBox.encrypt(clean)
+            if (sealed != null) {
+                prefs.edit().putString(encKey, sealed).remove(legacyPlainKey).apply()
+            }
+        }
+    }
+
+    private val _authCookie = MutableStateFlow(loadSecret("auth_cookie_enc", "auth_cookie"))
     val authCookie: StateFlow<String?> = _authCookie.asStateFlow()
 
     private val _accountInfo = MutableStateFlow(
         AccountInfo(
-            name = prefs.getString("account_name", "").orEmpty(),
-            email = prefs.getString("account_email", "").orEmpty(),
-            avatarUrl = prefs.getString("account_avatar", "").orEmpty(),
+            name = loadSecret("account_name_enc", "account_name").orEmpty(),
+            email = loadSecret("account_email_enc", "account_email").orEmpty(),
+            avatarUrl = loadSecret("account_avatar_enc", "account_avatar").orEmpty(),
         ),
     )
     val accountInfo: StateFlow<AccountInfo> = _accountInfo.asStateFlow()
@@ -103,6 +128,7 @@ class SettingsStore(context: Context) {
         hideMixes = prefs.getBoolean("hide_mixes", false),
         hideVideos = prefs.getBoolean("hide_videos", true),
         newDesign = prefs.getBoolean("new_design", true),
+        uncutEnabled = prefs.getBoolean("uncut_enabled", false),
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -124,6 +150,7 @@ class SettingsStore(context: Context) {
             .putBoolean("hide_mixes", next.hideMixes)
             .putBoolean("hide_videos", next.hideVideos)
             .putBoolean("new_design", next.newDesign)
+            .putBoolean("uncut_enabled", next.uncutEnabled)
             .apply()
     }
 
@@ -132,24 +159,20 @@ class SettingsStore(context: Context) {
         _authCookie.value = clean
         if (clean == null) {
             _accountInfo.value = AccountInfo()
-            prefs.edit()
-                .remove("auth_cookie")
-                .remove("account_name")
-                .remove("account_email")
-                .remove("account_avatar")
-                .apply()
+            saveSecret("auth_cookie_enc", "auth_cookie", null)
+            saveSecret("account_name_enc", "account_name", null)
+            saveSecret("account_email_enc", "account_email", null)
+            saveSecret("account_avatar_enc", "account_avatar", null)
         } else {
-            prefs.edit().putString("auth_cookie", clean).apply()
+            saveSecret("auth_cookie_enc", "auth_cookie", clean)
         }
     }
 
     fun setAccountInfo(info: AccountInfo) {
         _accountInfo.value = info
-        prefs.edit()
-            .putString("account_name", info.name)
-            .putString("account_email", info.email)
-            .putString("account_avatar", info.avatarUrl)
-            .apply()
+        saveSecret("account_name_enc", "account_name", info.name)
+        saveSecret("account_email_enc", "account_email", info.email)
+        saveSecret("account_avatar_enc", "account_avatar", info.avatarUrl)
     }
 
     private fun loadTracks(key: String): List<Track> {
@@ -168,8 +191,9 @@ class SettingsStore(context: Context) {
         var nextSnapshot: List<Track> = emptyList()
         synchronized(pendingLikesAdded) {
             if (!diskLoaded) {
-                val removing = track.videoId !in pendingLikesRemoved && pendingLikesAdded.any { it.videoId == track.videoId }
-                if (removing) {
+                val wasPendingAdded = pendingLikesAdded.any { it.videoId == track.videoId }
+                val wasPendingRemoved = track.videoId in pendingLikesRemoved
+                if (wasPendingAdded || (!wasPendingRemoved && _likedTracks.value.any { it.videoId == track.videoId })) {
                     pendingLikesAdded.removeAll { it.videoId == track.videoId }
                     pendingLikesRemoved.add(track.videoId)
                 } else {

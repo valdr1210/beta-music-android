@@ -91,7 +91,7 @@ fun ArtistScreen(
             IconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null,
+                    contentDescription = strings.back,
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -108,7 +108,7 @@ fun ArtistScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 104.dp),
+            contentPadding = PaddingValues(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             item(key = "artist_header") {
@@ -132,8 +132,11 @@ fun ArtistScreen(
                             modifier = Modifier.size(56.dp),
                         )
                         if (displayArtwork.isNotBlank()) {
+                            val headerArt = remember(displayArtwork) {
+                                com.mmsalww.dev.betamusic.ui.components.upgradeArtworkUrl(displayArtwork, 420)
+                            }
                             AsyncImage(
-                                model = com.mmsalww.dev.betamusic.ui.components.upgradeArtworkUrl(displayArtwork, 544),
+                                model = headerArt,
                                 contentDescription = displayName,
                                 contentScale = ContentScale.Crop,
                                 alignment = Alignment.TopCenter,
@@ -221,6 +224,22 @@ fun ArtistScreen(
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 }
+            } else if (tracks.isEmpty() && shelves.isEmpty()) {
+                item(key = "artist_empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = strings.noTracksFound,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             } else {
                 val allSongsId = page?.allSongsBrowseId
                 if (tracks.isNotEmpty() && !allSongsId.isNullOrBlank()) {
@@ -233,7 +252,7 @@ fun ArtistScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Популярное",
+                                text = strings.popular,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -254,7 +273,7 @@ fun ArtistScreen(
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                             ) {
                                 Text(
-                                    text = "Посмотреть все",
+                                    text = strings.seeAll,
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     fontWeight = FontWeight.Medium,
@@ -413,8 +432,11 @@ private fun ArtistShelfAvatarCard(
                 modifier = Modifier.size(36.dp),
             )
             if (item.artworkUrl.isNotBlank()) {
+                val thumbUrl = remember(item.artworkUrl) {
+                    com.mmsalww.dev.betamusic.ui.components.upgradeArtworkUrl(item.artworkUrl, 240)
+                }
                 AsyncImage(
-                    model = com.mmsalww.dev.betamusic.ui.components.upgradeArtworkUrl(item.artworkUrl, 544),
+                    model = thumbUrl,
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,

@@ -64,7 +64,7 @@ class MusicService : MediaSessionService() {
 
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
-            .setAllowCrossProtocolRedirects(true)
+            .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(10_000)
 
@@ -109,12 +109,19 @@ class MusicService : MediaSessionService() {
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo,
                 ): MediaSession.ConnectionResult {
-                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                        .buildUpon()
-                        .add(likeCommand)
-                        .build()
+                    val isTrusted = controller.packageName == packageName ||
+                        controller.packageName == "com.android.systemui" ||
+                        session.isMediaNotificationController(controller)
+                    val cmds = if (isTrusted) {
+                        MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                            .buildUpon()
+                            .add(likeCommand)
+                            .build()
+                    } else {
+                        MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                    }
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                        .setAvailableSessionCommands(sessionCommands)
+                        .setAvailableSessionCommands(cmds)
                         .build()
                 }
 

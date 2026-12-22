@@ -51,22 +51,38 @@ object LyricsClient {
             if (lines.isNotEmpty()) return lines
         }
 
-        // 2. Fuzzy search fallback
+        // 2. Fuzzy search fallback (verify title token overlap to avoid mismatched songs)
         val q = URLEncoder.encode("$artist $title".trim(), "UTF-8")
         getJsonString("https://lrclib.net/api/search?q=$q")?.let { body ->
             val arr = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull().orEmpty()
-            for (elem in arr) {
-                val obj = runCatching { elem.jsonObject }.getOrNull() ?: continue
+            val matching = arr.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
+                .filter { isTitleMatch(title, it["trackName"]?.jsonPrimitive?.contentOrNull) }
+            for (obj in matching) {
                 val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
                 if (!synced.isNullOrBlank()) return parseLrc(synced)
             }
-            for (elem in arr) {
-                val obj = runCatching { elem.jsonObject }.getOrNull() ?: continue
+            for (obj in matching) {
                 val lines = parseLrclibObj(obj)
                 if (lines.isNotEmpty()) return lines
             }
         }
         return emptyList()
+    }
+
+    private val tokenSplitRegex = Regex("""[^\p{L}\p{N}]+""")
+
+    private fun isTitleMatch(expectedTitle: String, candidateTitle: String?): Boolean {
+        if (candidateTitle.isNullOrBlank()) return false
+        val expNorm = expectedTitle.lowercase(java.util.Locale.ROOT).trim()
+        val candNorm = candidateTitle.lowercase(java.util.Locale.ROOT).trim()
+        if (expNorm == candNorm || candNorm.contains(expNorm) || expNorm.contains(candNorm)) {
+            return true
+        }
+        val expTokens = expNorm.split(tokenSplitRegex).filter { it.length >= 2 }.toSet()
+        val candTokens = candNorm.split(tokenSplitRegex).filter { it.length >= 2 }.toSet()
+        if (expTokens.isEmpty() || candTokens.isEmpty()) return false
+        val overlap = expTokens.intersect(candTokens).size
+        return overlap * 2 >= expTokens.size
     }
 
     private fun parseLrclibObj(obj: kotlinx.serialization.json.JsonObject): List<LyricLine> {
@@ -88,9 +104,9 @@ object LyricsClient {
     }
 
     private fun getJsonString(url: String): String? =
-        HttpClient.getString(url, mapOf("User-Agent" to "BetaMusicAndroid/1.1.0"))
+        HttpClient.getString(url, mapOf("User-Agent" to "BetaMusicAndroid/1.3.0"))
 
-    private fun parseLrc(lrc: String): List<LyricLine> {
+    internal fun parseLrc(lrc: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()
         for (line in lrc.lines()) {
             val matches = timeRegex.findAll(line).toList()

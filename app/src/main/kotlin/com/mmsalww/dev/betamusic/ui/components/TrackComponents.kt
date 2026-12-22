@@ -171,10 +171,10 @@ fun TrackRow(
                 )
             }
         }
-        IconButton(onClick = onToggleLike) {
+        IconButton(onClick = onToggleLike, modifier = Modifier.size(48.dp)) {
             Icon(
                 imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = null,
+                contentDescription = if (isLiked) "Unlike" else "Like",
                 tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
@@ -212,7 +212,7 @@ fun ShelfCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        val cleanArtist = cleanArtistText(track.artist)
+        val cleanArtist = remember(track.artist) { cleanArtistText(track.artist) }
         if (cleanArtist.isNotBlank()) {
             Text(
                 text = cleanArtist,
@@ -283,7 +283,7 @@ fun MiniPlayerBar(
                 }
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable(onClick = onTogglePlay),
@@ -298,7 +298,7 @@ fun MiniPlayerBar(
                     } else {
                         Icon(
                             imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
+                            contentDescription = if (playback.isPlaying) "Pause" else "Play",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(22.dp),
                         )
@@ -306,11 +306,11 @@ fun MiniPlayerBar(
                 }
                 IconButton(
                     onClick = onNext,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = null,
+                        contentDescription = "Next",
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }

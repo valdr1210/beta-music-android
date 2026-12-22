@@ -1,14 +1,19 @@
 package com.mmsalww.dev.betamusic
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,10 +80,23 @@ import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
 
         setContent {
             BetterMusicApp(viewModel = viewModel)
@@ -125,6 +143,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
         settings.sponsorCategories,
         settings.syncedLyricsEnabled,
         settings.lyricsProvider,
+        settings.uncutEnabled,
         authCookie,
     ) {
         playerController.updateFlags(
@@ -133,6 +152,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
             cookie = authCookie,
             categories = settings.sponsorCategories,
             provider = settings.lyricsProvider,
+            uncut = settings.uncutEnabled,
         )
     }
 
@@ -319,7 +339,9 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                         onOpenLogin = { viewModel.setShowLogin(true) },
                         onSignOut = {
                             settingsStore.setAuthCookie(null)
-                            CookieManager.getInstance().removeAllCookies(null)
+                            val cm = CookieManager.getInstance()
+                            cm.removeAllCookies { cm.flush() }
+                            android.webkit.WebStorage.getInstance().deleteAllData()
                         },
                         onUpdate = { settingsStore.update(it) },
                     )
@@ -361,7 +383,6 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
 
                 ui.updateTag?.let { tag ->
                     val ctx = LocalContext.current
-                    val isRu = language == AppLanguage.RU
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -387,7 +408,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                                     .background(MaterialTheme.colorScheme.primary),
                             )
                             Text(
-                                text = if (isRu) "Доступна $tag" else "$tag available",
+                                text = strings.updateAvailable.replace("%s", tag),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -397,7 +418,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                                     runCatching {
                                         val intent = Intent(
                                             Intent.ACTION_VIEW,
-                                            Uri.parse("https://bettermusic.abrdns.com/#downloads"),
+                                            Uri.parse("https://github.com/valdr1210/beta-music-android/releases/latest"),
                                         )
                                         ctx.startActivity(intent)
                                     }
@@ -406,13 +427,13 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             ) {
                                 Text(
-                                    text = if (isRu) "Скачать" else "Download",
+                                    text = strings.download,
                                     style = MaterialTheme.typography.labelMedium,
                                 )
                             }
                             IconButton(
                                 onClick = { viewModel.dismissUpdate() },
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(40.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,

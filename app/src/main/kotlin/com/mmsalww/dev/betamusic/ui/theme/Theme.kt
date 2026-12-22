@@ -1,5 +1,6 @@
 package com.mmsalww.dev.betamusic.ui.theme
 
+import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -9,9 +10,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowInsetsControllerCompat
 
 fun parseHexColor(hex: String, fallback: Color = Color(0xFFEADDFF)): Color {
     val clean = hex.trim().removePrefix("#")
@@ -57,7 +61,11 @@ private fun buildMd3LightScheme(p: AccentPalette, custom: Color?): ColorScheme {
     val prim = custom ?: p.primaryLight
     val onPrim = if (custom != null) onColorFor(prim) else Color.White
     val cont = if (custom != null) prim.copy(alpha = 0.16f) else p.primaryContainerLight
-    val onCont = if (custom != null) prim else p.onPrimaryContainerLight
+    val onCont = if (custom != null) {
+        if (prim.luminance() > 0.45f) Color(0xFF1D1B20) else prim
+    } else {
+        p.onPrimaryContainerLight
+    }
     return lightColorScheme(
         primary = prim,
         onPrimary = onPrim,
@@ -151,6 +159,7 @@ fun BetterMusicTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val isDarkScheme = style == AppThemeStyle.GRUVBOX || style == AppThemeStyle.AMOLED || darkTheme
     val colorScheme = when {
         style == AppThemeStyle.GRUVBOX -> buildGruvboxScheme(gruvboxAccent, customAccent)
         style == AppThemeStyle.AMOLED -> buildAmoledScheme(palette, customAccent)
@@ -160,6 +169,16 @@ fun BetterMusicTheme(
         }
         darkTheme -> buildMd3DarkScheme(palette, customAccent)
         else -> buildMd3LightScheme(palette, customAccent)
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val insetsController = WindowInsetsControllerCompat(window, view)
+            insetsController.isAppearanceLightStatusBars = !isDarkScheme
+            insetsController.isAppearanceLightNavigationBars = !isDarkScheme
+        }
     }
 
     MaterialTheme(

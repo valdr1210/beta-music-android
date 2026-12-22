@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,11 +49,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -88,7 +91,7 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 100.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         item {
@@ -209,19 +212,26 @@ fun SettingsScreen(
                                 }
                             }
                         } else {
+                            val dynamicActive =
+                                settings.themeStyle == AppThemeStyle.MD3.id &&
+                                    settings.dynamicColor &&
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                             Text(strings.accentColor, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.alpha(if (dynamicActive) 0.55f else 1f),
+                            ) {
                                 items(AccentPalette.entries) { p ->
                                     ColorSwatch(
                                         color = p.primaryDark,
-                                        selected = settings.palette == p.id,
-                                        onClick = { onUpdate { it.copy(palette = p.id) } },
+                                        selected = !dynamicActive && settings.palette == p.id,
+                                        onClick = { onUpdate { it.copy(palette = p.id, dynamicColor = false) } },
                                     )
                                 }
                                 item(key = "md3_custom") {
                                     CustomColorButton(
                                         color = customColor,
-                                        selected = settings.palette == "custom",
+                                        selected = !dynamicActive && settings.palette == "custom",
                                         onClick = { showCustomColorDialog = true },
                                     )
                                 }
@@ -351,6 +361,12 @@ fun SettingsScreen(
                             checked = settings.hideVideos,
                             onToggle = { onUpdate { it.copy(hideVideos = !it.hideVideos) } },
                         )
+                        ToggleRow(
+                            title = strings.uncutTracks,
+                            desc = strings.uncutTracksDesc,
+                            checked = settings.uncutEnabled,
+                            onToggle = { onUpdate { it.copy(uncutEnabled = !it.uncutEnabled) } },
+                        )
                     }
                 }
             }
@@ -435,7 +451,7 @@ fun SettingsScreen(
                     if (it.themeStyle == AppThemeStyle.GRUVBOX.id) {
                         it.copy(gruvboxAccent = "custom", customAccentHex = hex)
                     } else {
-                        it.copy(palette = "custom", customAccentHex = hex)
+                        it.copy(palette = "custom", customAccentHex = hex, dynamicColor = false)
                     }
                 }
                 showCustomColorDialog = false
@@ -458,23 +474,30 @@ private fun CustomColorButton(
     }
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(bg)
-            .border(
-                width = if (selected) 2.5.dp else 1.dp,
-                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
-                shape = CircleShape,
-            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Add,
-            contentDescription = "Свой цвет",
-            tint = iconTint,
-            modifier = Modifier.size(18.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(bg)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Add,
+                contentDescription = "Свой цвет",
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
@@ -495,7 +518,7 @@ private fun CustomColorDialog(
         Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)))
     }
     val hexFromHsv = remember(previewColor) {
-        String.format("#%06X", 0xFFFFFF and previewColor.toArgb())
+        String.format(java.util.Locale.ROOT, "#%06X", 0xFFFFFF and previewColor.toArgb())
     }
     var hexInput by remember(hexFromHsv) { mutableStateOf(hexFromHsv) }
 
@@ -583,25 +606,33 @@ private fun ColorSwatch(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val checkTint = if (color.luminance() > 0.45f) Color(0xFF1D1B20) else Color.White
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .background(color)
-            .then(
-                if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                else Modifier,
-            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) {
-            Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = null,
-                tint = Color(0xFF1D1B20),
-                modifier = Modifier.size(18.dp),
-            )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(color)
+                .then(
+                    if (selected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                    else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = checkTint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
@@ -617,7 +648,12 @@ private fun ToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onToggle)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { onToggle() },
+            )
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -640,7 +676,7 @@ private fun ToggleRow(
         Switch(
             checked = checked,
             enabled = enabled,
-            onCheckedChange = { onToggle() },
+            onCheckedChange = null,
         )
     }
 }

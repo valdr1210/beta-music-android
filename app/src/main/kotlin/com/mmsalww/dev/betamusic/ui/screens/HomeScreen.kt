@@ -68,8 +68,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -191,7 +195,7 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Compact header matching official YT Music layout
@@ -622,12 +626,20 @@ private fun YourMixWaveCard(
             val runtimeShader = remember { RuntimeShader(YOUR_MIX_AGSL) }
             val shaderBrush = remember(runtimeShader) { ShaderBrush(runtimeShader) }
             var timeSec by remember { mutableFloatStateOf(0f) }
+            val lifecycleOwner = LocalLifecycleOwner.current
 
-            LaunchedEffect(Unit) {
-                val startNanos = withFrameNanos { it }
-                while (true) {
-                    withFrameNanos { now ->
-                        timeSec = ((now - startNanos) / 1_000_000_000.0).toFloat() * 0.45f
+            LaunchedEffect(lifecycleOwner) {
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    val startNanos = withFrameNanos { it }
+                    var lastTick = 0L
+                    while (true) {
+                        withFrameNanos { now ->
+                            // Cap at ~30fps to cut GPU/battery load while staying silky-smooth
+                            if (now - lastTick >= 33_000_000L) {
+                                lastTick = now
+                                timeSec = ((now - startNanos) / 1_000_000_000.0).toFloat() * 0.45f
+                            }
+                        }
                     }
                 }
             }
@@ -695,6 +707,16 @@ private fun YourMixWaveCard(
             }
         }
 
+        val playIconTint = if (accent.luminance() > 0.45f) Color(0xFF141218) else Color.White
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.36f)),
+                    ),
+                ),
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -706,7 +728,7 @@ private fun YourMixWaveCard(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFF4F0FA),
+                color = Color.White,
             )
             Spacer(Modifier.height(16.dp))
             Surface(
@@ -718,55 +740,12 @@ private fun YourMixWaveCard(
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = title,
-                        tint = Color(0xFF141218),
+                        tint = playIconTint,
                         modifier = Modifier.size(30.dp),
                     )
                 }
             }
         }
-    }
-}
-
-private val speedDialScrim = Brush.verticalGradient(
-    listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
-)
-
-@Composable
-private fun SpeedDialTile(
-    track: Track,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-    ) {
-        ArtworkBox(
-            url = track.artworkUrl,
-            contentDescription = track.title,
-            modifier = Modifier.fillMaxSize(),
-            cornerRadius = 12,
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .align(Alignment.BottomCenter)
-                .background(speedDialScrim),
-        )
-        Text(
-            text = track.title,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-        )
     }
 }
 

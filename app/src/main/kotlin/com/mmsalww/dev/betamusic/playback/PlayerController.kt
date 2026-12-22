@@ -22,6 +22,7 @@ import com.mmsalww.dev.betamusic.data.LyricsClient
 import com.mmsalww.dev.betamusic.data.SponsorBlockClient
 import com.mmsalww.dev.betamusic.data.SponsorSegment
 import com.mmsalww.dev.betamusic.data.Track
+import com.mmsalww.dev.betamusic.data.UncutClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,7 +54,11 @@ class PlayerController(context: Context) {
     private var controller: MediaController? = null
     private var webView: WebView? = null
     private var usingWebFallback: Boolean = false
+    private var usingUncutStream: Boolean = false
+    private var uncutFailedForId: String? = null
     private var webHasSeenCurrentId: Boolean = false
+    private var webPollGeneration: Long = 0L
+    private var unexpectedVidStreak: Int = 0
     private var sponsorSegments: List<SponsorSegment> = emptyList()
     private var sleepJob: Job? = null
     private var playJob: Job? = null
@@ -63,6 +68,7 @@ class PlayerController(context: Context) {
     private var sponsorCategories: Set<String> = setOf("sponsor", "selfpromo", "interaction")
     private var lyricsEnabled: Boolean = true
     private var lyricsProvider: String = "auto"
+    private var uncutEnabled: Boolean = false
     private var authCookie: String? = null
     private var currentIsLiked: Boolean = false
     private var onToggleLikeCallback: ((Track) -> Unit)? = null
@@ -98,7 +104,14 @@ class PlayerController(context: Context) {
                                     isBuffering = playbackState == Player.STATE_BUFFERING,
                                 )
                                 if (playbackState == Player.STATE_ENDED) {
-                                    skipNext()
+                                    if (_state.value.queue.size > 1) {
+                                        skipNext()
+                                    } else {
+                                        _state.value = _state.value.copy(
+                                            isPlaying = false,
+                                            isBuffering = false,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -107,7 +120,12 @@ class PlayerController(context: Context) {
                             if (usingWebFallback) return
                             Log.e("BetterMusic", "ExoPlayer error: ${error.errorCodeName} ${error.message}", error)
                             val t = _state.value.currentTrack
-                            if (t != null) {
+                            if (t != null && usingUncutStream) {
+                                Log.w("BetterMusic", "Uncut stream failed for ${t.videoId}, falling back to YouTube stream")
+                                usingUncutStream = false
+                                uncutFailedForId = t.videoId
+                                playTrack(t, _state.value.queue.ifEmpty { listOf(t) })
+                            } else if (t != null) {
                                 playViaWebFallback(t)
                             } else {
                                 _state.value = _state.value.copy(
@@ -137,9 +155,11 @@ class PlayerController(context: Context) {
                             val dur = c.duration.takeIf { it > 0L } ?: cur.durationMs
                             _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
 
-                            if (sponsorEnabled && c.isPlaying) {
+                            if (sponsorEnabled && !usingUncutStream && c.isPlaying) {
                                 val hit = sponsorSegments.firstOrNull {
-                                    it.category in sponsorCategories && pos in it.startMs until (it.endMs - 500)
+                                    it.category in sponsorCategories &&
+                                        pos in it.startMs until (it.endMs - 500) &&
+                                        (it.category == "outro" || dur <= 0L || it.endMs < dur - 500L)
                                 }
                                 if (hit != null) {
                                     c.seekTo(hit.endMs)
@@ -161,11 +181,27 @@ class PlayerController(context: Context) {
         return WebView(appContext).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                ): Boolean {
+                    val uri = request?.url ?: return true
+                    val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+                    val host = uri.host?.lowercase(java.util.Locale.ROOT).orEmpty()
+                    if (scheme != "https") return true
+                    val allowed = host == "music.youtube.com" ||
+                        host.endsWith(".youtube.com") ||
+                        host.endsWith(".google.com") ||
+                        host.endsWith(".gstatic.com")
+                    return !allowed
+                }
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (!usingWebFallback) {
@@ -232,6 +268,8 @@ class PlayerController(context: Context) {
 
     private fun playViaWebFallback(track: Track) {
         playJob?.cancel()
+        webPollGeneration += 1L
+        unexpectedVidStreak = 0
         Log.d("BetterMusic", "Switching to authenticated WebView fallback for ${track.videoId}")
         usingWebFallback = true
         webHasSeenCurrentId = false
@@ -250,6 +288,7 @@ class PlayerController(context: Context) {
 
     private fun pollWebViewState() {
         val wv = webView ?: return
+        val pollGen = webPollGeneration
         wv.evaluateJavascript(
             """
             (function() {
@@ -289,6 +328,7 @@ class PlayerController(context: Context) {
             })();
             """.trimIndent(),
         ) { raw ->
+            if (pollGen != webPollGeneration || !usingWebFallback) return@evaluateJavascript
             if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
             val decoded = runCatching {
                 org.json.JSONTokener(raw).nextValue()?.toString()
@@ -308,16 +348,24 @@ class PlayerController(context: Context) {
             if (current != null && vid.isNotBlank()) {
                 if (vid == current.videoId) {
                     webHasSeenCurrentId = true
+                    unexpectedVidStreak = 0
                 } else if (!webHasSeenCurrentId) {
                     // Still on the previous page while WebView navigates to the new track — ignore stale pos/dur.
                     return@evaluateJavascript
                 } else {
                     // YouTube Music Web player auto-advanced to a new videoId
                     if (_state.value.queue.size > 1 && _state.value.queue.none { it.videoId == vid }) {
+                        unexpectedVidStreak += 1
+                        if (unexpectedVidStreak < 2) {
+                            return@evaluateJavascript
+                        }
+                        unexpectedVidStreak = 0
                         wv.evaluateJavascript("window.__bm_ended = false;", null)
                         skipNext()
                         return@evaluateJavascript
                     }
+                    unexpectedVidStreak = 0
+                    wv.evaluateJavascript("window.__bm_ended = false;", null)
                     val nextTrack = _state.value.queue.firstOrNull { it.videoId == vid } ?: Track(
                         videoId = vid,
                         title = title.ifBlank { current.title },
@@ -335,22 +383,27 @@ class PlayerController(context: Context) {
                         lyrics = emptyList(),
                         errorMessage = null,
                     )
+                    onStartedCallback?.invoke(nextTrack)
                     sponsorSegments = emptyList()
                     fetchExtrasForTrack(nextTrack)
+                    publishWebBridge()
                     return@evaluateJavascript
                 }
             }
 
+            val effDur = if (dur > 0L) dur else _state.value.durationMs
             _state.value = _state.value.copy(
                 positionMs = pos,
-                durationMs = if (dur > 0L) dur else _state.value.durationMs,
+                durationMs = effDur,
                 isPlaying = playing,
                 isBuffering = !playing && pos == 0L && dur == 0L,
             )
             publishWebBridge()
             if (sponsorEnabled && playing) {
                 val hit = sponsorSegments.firstOrNull {
-                    it.category in sponsorCategories && pos in it.startMs until (it.endMs - 500)
+                    it.category in sponsorCategories &&
+                        pos in it.startMs until (it.endMs - 500) &&
+                        (it.category == "outro" || effDur <= 0L || it.endMs < effDur - 500L)
                 }
                 if (hit != null) {
                     seekTo(hit.endMs)
@@ -360,6 +413,9 @@ class PlayerController(context: Context) {
                 wv.evaluateJavascript("window.__bm_ended = false;", null)
                 if (_state.value.queue.size > 1) {
                     skipNext()
+                } else {
+                    _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+                    publishWebBridge()
                 }
             }
         }
@@ -401,11 +457,13 @@ class PlayerController(context: Context) {
         cookie: String? = null,
         categories: Set<String> = sponsorCategories,
         provider: String = lyricsProvider,
+        uncut: Boolean = uncutEnabled,
     ) {
         sponsorEnabled = sponsorBlock
         sponsorCategories = categories
         lyricsEnabled = syncedLyrics
         lyricsProvider = provider
+        uncutEnabled = uncut
         authCookie = cookie
     }
 
@@ -425,6 +483,8 @@ class PlayerController(context: Context) {
     }
 
     fun playTrack(track: Track, queue: List<Track> = listOf(track), onStarted: ((Track) -> Unit)? = null) {
+        webPollGeneration += 1L
+        unexpectedVidStreak = 0
         val idx = queue.indexOfFirst { it.videoId == track.videoId }.takeIf { it >= 0 } ?: 0
         _state.value = _state.value.copy(
             currentTrack = track,
@@ -449,8 +509,18 @@ class PlayerController(context: Context) {
         }
 
         playJob = scope.launch {
-            val streamUrl = InnerTubeClient.resolveAudioStreamUrl(track.videoId, cookie = authCookie)
-            Log.d("BetterMusic", "Resolved stream for ${track.videoId}: ${if (streamUrl != null) "OK" else "NULL"}")
+            val uncutUrl = if (uncutEnabled && uncutFailedForId != track.videoId) {
+                UncutClient.findUrl(appContext, track.artist, track.title)
+            } else {
+                null
+            }
+            val streamUrl = uncutUrl ?: InnerTubeClient.resolveAudioStreamUrl(track.videoId, cookie = authCookie)
+            usingUncutStream = uncutUrl != null
+            if (uncutUrl != null) {
+                Log.d("BetterMusic", "Using uncut stream for ${track.videoId}")
+            } else {
+                Log.d("BetterMusic", "Resolved stream for ${track.videoId}: ${if (streamUrl != null) "OK" else "NULL"}")
+            }
             if (streamUrl != null) {
                 usingWebFallback = false
                 publishWebBridge()
@@ -583,6 +653,8 @@ class PlayerController(context: Context) {
     }
 
     fun release() {
+        webPollGeneration += 1L
+        unexpectedVidStreak = 0
         WebMediaBridge.clearCallbacks()
         sleepJob?.cancel()
         playJob?.cancel()

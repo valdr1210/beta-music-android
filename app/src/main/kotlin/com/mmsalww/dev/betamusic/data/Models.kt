@@ -97,4 +97,5 @@ data class AppSettings(
     val hideMixes: Boolean = false,
     val hideVideos: Boolean = true,
     val newDesign: Boolean = true,
+    val uncutEnabled: Boolean = false,
 )

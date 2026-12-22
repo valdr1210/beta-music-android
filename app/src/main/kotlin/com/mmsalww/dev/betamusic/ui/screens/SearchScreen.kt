@@ -32,6 +32,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,7 +80,7 @@ fun SearchScreen(
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = null)
+                        Icon(Icons.Rounded.Close, contentDescription = strings.close)
                     }
                 }
             },
@@ -115,14 +116,14 @@ fun SearchScreen(
                         modifier = Modifier.size(40.dp),
                     )
                     Text(
-                        text = strings.searchHint,
+                        text = if (query.isBlank()) strings.searchEmpty else strings.noTracksFound,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             else -> LazyColumn(
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 104.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (results.artists.isNotEmpty()) {
@@ -180,8 +181,11 @@ private fun ArtistRow(
                     modifier = Modifier.size(26.dp),
                 )
                 if (artist.artworkUrl.isNotBlank()) {
+                    val resolvedArt = remember(artist.artworkUrl) {
+                        com.mmsalww.dev.betamusic.ui.components.upgradeArtworkUrl(artist.artworkUrl, 180)
+                    }
                     AsyncImage(
-                        model = com.mmsalww.dev.betamusic.ui.components.upgradeArtworkUrl(artist.artworkUrl, 544),
+                        model = resolvedArt,
                         contentDescription = artist.name,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,

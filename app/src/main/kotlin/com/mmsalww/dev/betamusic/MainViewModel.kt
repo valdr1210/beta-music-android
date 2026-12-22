@@ -79,7 +79,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val app = getApplication<Application>()
                     val localVer = app.packageManager
                         .getPackageInfo(app.packageName, 0)
-                        .versionName ?: "1.2.1"
+                        .versionName ?: "1.3.0"
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/valdr1210/beta-music-android/releases/latest")
                         .header("Accept", "application/vnd.github+json")
@@ -105,7 +105,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(updateTag = null) }
     }
 
-    private fun isNewerSemver(remote: String, local: String): Boolean {
+    internal fun isNewerSemver(remote: String, local: String): Boolean {
         val rParts = remote.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
         val lParts = local.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
         for (i in 0 until 3) {
@@ -302,12 +302,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val isRemote = state.remoteLiked.any { it.videoId == track.videoId }
         val isLocal = settingsStore.likedTracks.value.any { it.videoId == track.videoId }
-        if (isRemote && track.videoId !in state.hiddenRemoteLikeIds && !isLocal) {
-            _uiState.update { it.copy(hiddenRemoteLikeIds = it.hiddenRemoteLikeIds + track.videoId) }
-        } else if (isRemote && track.videoId in state.hiddenRemoteLikeIds) {
-            _uiState.update { it.copy(hiddenRemoteLikeIds = it.hiddenRemoteLikeIds - track.videoId) }
+        val isHidden = track.videoId in state.hiddenRemoteLikeIds
+        val currentlyLiked = isLocal || (isRemote && !isHidden)
+        if (currentlyLiked) {
+            if (isLocal) settingsStore.toggleLike(track)
+            if (isRemote && !isHidden) {
+                _uiState.update { it.copy(hiddenRemoteLikeIds = it.hiddenRemoteLikeIds + track.videoId) }
+            }
         } else {
-            settingsStore.toggleLike(track)
+            if (isRemote && isHidden) {
+                _uiState.update { it.copy(hiddenRemoteLikeIds = it.hiddenRemoteLikeIds - track.videoId) }
+            } else {
+                settingsStore.toggleLike(track)
+            }
         }
     }
 

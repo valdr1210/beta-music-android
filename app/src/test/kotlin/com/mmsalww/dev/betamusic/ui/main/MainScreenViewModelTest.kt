@@ -1,5 +1,7 @@
 package com.mmsalww.dev.betamusic.ui.main
 
+import com.mmsalww.dev.betamusic.data.LyricsClient
+import com.mmsalww.dev.betamusic.ui.components.cleanArtistText
 import com.mmsalww.dev.betamusic.ui.components.formatTimeMs
 import com.mmsalww.dev.betamusic.ui.i18n.AppLanguage
 import com.mmsalww.dev.betamusic.ui.i18n.stringsFor
@@ -23,6 +25,25 @@ class MainScreenViewModelTest {
   }
 
   @Test
+  fun parseLrc_handlesMultiTimestampAndFractionalMs() {
+    val lrc = "[00:10.5][01:02.05]Chorus line\n[00:03.123]First line\n"
+    val parsed = LyricsClient.parseLrc(lrc)
+    assertEquals(3, parsed.size)
+    assertEquals(3_123L, parsed[0].timeMs)
+    assertEquals("First line", parsed[0].text)
+    assertEquals(10_500L, parsed[1].timeMs)
+    assertEquals("Chorus line", parsed[1].text)
+    assertEquals(62_050L, parsed[2].timeMs)
+    assertEquals("Chorus line", parsed[2].text)
+  }
+
+  @Test
+  fun cleanArtistText_filtersNoiseWords() {
+    assertEquals("Daft Punk", cleanArtistText("Композиция • Daft Punk • 3:45"))
+    assertEquals("Radiohead", cleanArtistText("Song • Radiohead"))
+  }
+
+  @Test
   fun allLocales_provideRequiredStrings() {
     for (lang in AppLanguage.entries) {
       val s = stringsFor(lang)
@@ -32,6 +53,16 @@ class MainScreenViewModelTest {
       assertTrue(s.close.isNotBlank())
       assertTrue(s.signInTitle.isNotBlank())
       assertTrue(s.done.isNotBlank())
+      assertTrue(s.updateAvailable.contains("%s"))
+      assertTrue(s.download.isNotBlank())
+      assertTrue(s.back.isNotBlank())
+      assertTrue(s.playPause.isNotBlank())
+      assertTrue(s.previousTrack.isNotBlank())
+      assertTrue(s.nextTrack.isNotBlank())
+      assertTrue(s.like.isNotBlank())
+      assertTrue(s.popular.isNotBlank())
+      assertTrue(s.seeAll.isNotBlank())
+      assertTrue(s.noTracksFound.isNotBlank())
     }
   }
 }

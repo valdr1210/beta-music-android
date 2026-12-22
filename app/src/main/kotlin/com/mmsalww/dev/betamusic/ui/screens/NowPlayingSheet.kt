@@ -115,7 +115,7 @@ fun NowPlayingSheet(
                     onClick = onDismiss,
                     modifier = Modifier.align(Alignment.CenterStart),
                 ) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(30.dp))
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = strings.close, modifier = Modifier.size(30.dp))
                 }
                 Surface(
                     selected = showLyrics,
@@ -170,7 +170,7 @@ fun NowPlayingSheet(
                     ) {
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = null,
+                            contentDescription = strings.like,
                             tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -180,10 +180,15 @@ fun NowPlayingSheet(
             Spacer(Modifier.height(16.dp))
 
             if (showLyrics) {
-                val activeIndex = playback.lyrics.indexOfLast { it.timeMs <= playback.positionMs }.coerceAtLeast(0)
+                val isSynced = remember(playback.lyrics) { playback.lyrics.any { it.timeMs > 0L } }
+                val activeIndex = if (isSynced) {
+                    playback.lyrics.indexOfLast { it.timeMs <= playback.positionMs }.coerceAtLeast(0)
+                } else {
+                    0
+                }
                 val listState = rememberLazyListState()
-                LaunchedEffect(activeIndex) {
-                    if (playback.lyrics.isNotEmpty()) {
+                LaunchedEffect(activeIndex, isSynced) {
+                    if (isSynced && playback.lyrics.isNotEmpty() && !listState.isScrollInProgress) {
                         listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
                     }
                 }
@@ -211,7 +216,6 @@ fun NowPlayingSheet(
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            val isSynced = playback.lyrics.any { it.timeMs > 0L }
                             itemsIndexed(
                                 items = playback.lyrics,
                                 key = { index, line -> "${index}_${line.timeMs}" },
@@ -322,7 +326,7 @@ fun NowPlayingSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val displayArtist = cleanArtistText(track.artist)
+                    val displayArtist = remember(track.artist) { cleanArtistText(track.artist) }
                     Text(
                         text = displayArtist,
                         style = MaterialTheme.typography.bodyLarge,
@@ -408,7 +412,11 @@ fun NowPlayingSheet(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
                                 imageVector = Icons.Rounded.Bedtime,
-                                contentDescription = strings.sleepOff,
+                                contentDescription = if (playback.sleepMinutesLeft != null) {
+                                    "${strings.sleepTimer}: ${playback.sleepMinutesLeft}m"
+                                } else {
+                                    "${strings.sleepTimer}: ${strings.sleepOff}"
+                                },
                                 tint = if (playback.sleepMinutesLeft != null) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
@@ -429,7 +437,7 @@ fun NowPlayingSheet(
                     IconButton(onClick = onPrev, modifier = Modifier.size(52.dp)) {
                         Icon(
                             Icons.Rounded.SkipPrevious,
-                            contentDescription = null,
+                            contentDescription = strings.previousTrack,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(34.dp),
                         )
@@ -452,7 +460,7 @@ fun NowPlayingSheet(
                         } else {
                             Icon(
                                 imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = null,
+                                contentDescription = strings.playPause,
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(38.dp),
                             )
@@ -462,7 +470,7 @@ fun NowPlayingSheet(
                     IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
                         Icon(
                             Icons.Rounded.SkipNext,
-                            contentDescription = null,
+                            contentDescription = strings.nextTrack,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(34.dp),
                         )
@@ -474,7 +482,7 @@ fun NowPlayingSheet(
                     ) {
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = null,
+                            contentDescription = strings.like,
                             tint = if (isLiked) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -485,7 +493,54 @@ fun NowPlayingSheet(
                     }
                 }
             } else {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.Rounded.SkipPrevious,
+                            contentDescription = strings.previousTrack,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable(onClick = onTogglePlay),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (playback.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.5.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = strings.playPause,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                    }
+                    IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.Rounded.SkipNext,
+                            contentDescription = strings.nextTrack,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
             }
         }
     }

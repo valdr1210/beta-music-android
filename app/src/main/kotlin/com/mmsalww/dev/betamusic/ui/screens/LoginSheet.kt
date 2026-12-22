@@ -110,16 +110,28 @@ fun LoginDialog(
                             webViewRef = this
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
                             CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
 
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView?,
                                     request: WebResourceRequest?,
                                 ): Boolean {
-                                    val scheme = request?.url?.scheme?.lowercase(java.util.Locale.ROOT)
-                                    return scheme != "https"
+                                    val uri = request?.url ?: return true
+                                    val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+                                    val host = uri.host?.lowercase(java.util.Locale.ROOT).orEmpty()
+                                    if (scheme != "https") return true
+                                    val allowed = host == "music.youtube.com" ||
+                                        host == "accounts.google.com" ||
+                                        host == "myaccount.google.com" ||
+                                        host == "consent.youtube.com" ||
+                                        host.endsWith(".google.com") ||
+                                        host.endsWith(".youtube.com") ||
+                                        host.endsWith(".gstatic.com")
+                                    return !allowed
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {

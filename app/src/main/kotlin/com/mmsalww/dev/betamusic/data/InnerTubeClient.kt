@@ -33,7 +33,20 @@ object InnerTubeClient {
     private const val ORIGIN = "https://music.youtube.com"
     private const val WEB_REMIX_VERSION = "1.20250101.01.00"
     private const val ANDROID_MUSIC_VERSION = "7.27.52"
-    private val durationRegex = Regex("""^\d{1,2}(:\d{2}){1,2}$""")
+    private const val WEB_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private val durationRegex = Regex("""^(?:\d+:)?\d{1,2}:\d{2}$""")
+    private val noiseWords = setOf(
+        "композиция", "песня", "видео", "клип", "сингл", "альбом", "эпизод",
+        "song", "video", "single", "album", "episode", "track",
+        "曲", "動画", "シングル", "アルバム",
+        "歌曲", "视频", "单曲", "专辑",
+        "titel", "lied", "titre", "canción", "música",
+    )
+
+    private fun JsonElement?.asObj(): JsonObject? = this as? JsonObject
+    private fun JsonElement?.asArr(): JsonArray? = this as? JsonArray
+    private fun JsonElement?.asStr(): String? = (this as? JsonPrimitive)?.contentOrNull
     private val artistCache = object : LinkedHashMap<String, ArtistPage>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistPage>?): Boolean = size > 20
     }
@@ -56,7 +69,7 @@ object InnerTubeClient {
         val ts = System.currentTimeMillis() / 1000L
         val raw = "$ts $sapisid $ORIGIN"
         val digest = MessageDigest.getInstance("SHA-1").digest(raw.toByteArray(Charsets.UTF_8))
-        val hex = digest.joinToString("") { "%02x".format(it) }
+        val hex = digest.joinToString("") { "%02x".format(Locale.ROOT, it) }
         return "SAPISIDHASH ${ts}_$hex"
     }
 
@@ -110,7 +123,7 @@ object InnerTubeClient {
         val root = postJson(
             endpoint = "search",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext SearchResults()
 
@@ -138,7 +151,7 @@ object InnerTubeClient {
         val root = postJson(
             endpoint = "search",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext emptyList()
 
@@ -159,7 +172,7 @@ object InnerTubeClient {
         val root = postJson(
             endpoint = "browse",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext HomeFeed()
 
@@ -194,7 +207,7 @@ object InnerTubeClient {
         val root = postJson(
             endpoint = "account/account_menu",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext null
 
@@ -218,7 +231,7 @@ object InnerTubeClient {
                 body = buildJsonObject {
                     put("context", webContext(hl, gl, signedIn = true))
                 },
-                userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                userAgent = WEB_UA,
                 cookie = cookie,
             )
             if (listRoot != null) {
@@ -276,7 +289,7 @@ object InnerTubeClient {
     private fun findObjectByKey(node: JsonElement, key: String): JsonObject? {
         when (node) {
             is JsonObject -> {
-                node[key]?.jsonObject?.let { return it }
+                node[key].asObj()?.let { return it }
                 for (v in node.values) {
                     findObjectByKey(v, key)?.let { return it }
                 }
@@ -292,15 +305,8 @@ object InnerTubeClient {
     }
 
     private fun cleanArtistLabel(raw: String): String {
-        val noise = setOf(
-            "композиция", "песня", "видео", "клип", "сингл", "альбом", "эпизод",
-            "song", "video", "single", "album", "episode", "track",
-            "曲", "動画", "シングル", "アルバム",
-            "歌曲", "视频", "单曲", "专辑",
-            "titel", "lied", "titre", "canción", "música",
-        )
         val parts = raw.split("•").map { it.trim() }.filter { it.isNotEmpty() }
-        val filtered = parts.filterNot { it.lowercase() in noise }
+        val filtered = parts.filterNot { it.lowercase(Locale.ROOT) in noiseWords }
         return if (filtered.isNotEmpty()) filtered.first() else parts.firstOrNull().orEmpty()
     }
 
@@ -317,7 +323,7 @@ object InnerTubeClient {
         val root = postJson(
             endpoint = "browse",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext emptyList()
 
@@ -336,16 +342,17 @@ object InnerTubeClient {
         cookie: String? = null,
     ): ArtistPage? = withContext(Dispatchers.IO) {
         if (browseId.isBlank()) return@withContext null
-        val cacheKey = "$browseId|$hl|$gl"
+        val signedIn = !cookie.isNullOrBlank()
+        val cacheKey = "$browseId|$hl|$gl|$signedIn"
         synchronized(artistCache) { artistCache[cacheKey] }?.let { return@withContext it }
         val body = buildJsonObject {
-            put("context", webContext(hl, gl, signedIn = !cookie.isNullOrBlank()))
+            put("context", webContext(hl, gl, signedIn = signedIn))
             put("browseId", browseId)
         }
         val root = postJson(
             endpoint = "browse",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext null
 
@@ -406,16 +413,17 @@ object InnerTubeClient {
         cookie: String? = null,
     ): AlbumPage? = withContext(Dispatchers.IO) {
         if (browseId.isBlank()) return@withContext null
-        val cacheKey = "$browseId|$hl|$gl"
+        val signedIn = !cookie.isNullOrBlank()
+        val cacheKey = "$browseId|$hl|$gl|$signedIn"
         synchronized(albumCache) { albumCache[cacheKey] }?.let { return@withContext it }
         val body = buildJsonObject {
-            put("context", webContext(hl, gl, signedIn = !cookie.isNullOrBlank()))
+            put("context", webContext(hl, gl, signedIn = signedIn))
             put("browseId", browseId)
         }
         val root = postJson(
             endpoint = "browse",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext null
 
@@ -515,8 +523,8 @@ object InnerTubeClient {
         val title = item["title"]?.jsonObject?.get("runs")?.jsonArray
             ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
             ?: return null
-        val subtitle = item["subtitle"]?.jsonObject?.get("runs")?.jsonArray
-            ?.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+        val subtitle = item["subtitle"].asObj()?.get("runs").asArr()
+            ?.joinToString("") { it.asObj()?.get("text").asStr().orEmpty() }
             ?.trim()
             .orEmpty()
         val art = item["thumbnailRenderer"]?.jsonObject
@@ -728,8 +736,8 @@ object InnerTubeClient {
                         ?.get("navigationEndpoint")?.jsonObject
                         ?.get("browseEndpoint")?.jsonObject
                         ?.get("browseId")?.jsonPrimitive?.contentOrNull
-                    val subtitle = card["subtitle"]?.jsonObject?.get("runs")?.jsonArray
-                        ?.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+                    val subtitle = card["subtitle"].asObj()?.get("runs").asArr()
+                        ?.joinToString("") { it.asObj()?.get("text").asStr().orEmpty() }
                         ?.trim()
                         .orEmpty()
                     val art = card["thumbnail"]?.jsonObject
@@ -808,8 +816,15 @@ object InnerTubeClient {
         val meta = runsJoined(flex.getOrNull(1))
         val parts = meta.split("•").map { it.trim() }.filter { it.isNotEmpty() }
         val artist = cleanArtistLabel(meta)
-        val album = parts.getOrNull(1).orEmpty()
         val duration = parts.lastOrNull()?.takeIf { it.matches(durationRegex) }.orEmpty()
+        val album = parts
+            .filterNot { p ->
+                val low = p.lowercase(Locale.ROOT)
+                low in noiseWords || p.matches(durationRegex) || p == artist ||
+                    low.contains("просмотр") || low.contains("views")
+            }
+            .firstOrNull()
+            .orEmpty()
 
         val thumbs = item["thumbnail"]?.jsonObject
             ?.get("musicThumbnailRenderer")?.jsonObject
@@ -838,9 +853,9 @@ object InnerTubeClient {
         val title = item["title"]?.jsonObject?.get("runs")?.jsonArray
             ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
             ?: return null
-        val subtitleRuns = item["subtitle"]?.jsonObject?.get("runs")?.jsonArray
+        val subtitleRuns = item["subtitle"].asObj()?.get("runs").asArr()
         val rawArtist = subtitleRuns
-            ?.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+            ?.joinToString("") { it.asObj()?.get("text").asStr().orEmpty() }
             ?.trim()
             .orEmpty()
         val artist = cleanArtistLabel(rawArtist)
@@ -883,7 +898,7 @@ object InnerTubeClient {
         val nextRoot = postJson(
             endpoint = "next",
             body = nextBody,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext emptyList()
 
@@ -895,14 +910,14 @@ object InnerTubeClient {
         val browseRoot = postJson(
             endpoint = "browse",
             body = browseBody,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext emptyList()
 
         val descShelf = findObjectByKey(browseRoot, "musicDescriptionShelfRenderer") ?: return@withContext emptyList()
-        val descRuns = descShelf["description"]?.jsonObject?.get("runs")?.jsonArray
+        val descRuns = descShelf["description"].asObj()?.get("runs").asArr()
         val rawText = descRuns?.joinToString("") {
-            it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            it.asObj()?.get("text").asStr().orEmpty()
         }?.trim().orEmpty()
         if (rawText.isBlank()) return@withContext emptyList()
         rawText.lines().filter { it.isNotBlank() }.map { LyricLine(0L, it.trim()) }
@@ -941,7 +956,7 @@ object InnerTubeClient {
         val root = postJson(
             endpoint = "player",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext null
         root["videoDetails"]?.jsonObject
@@ -985,7 +1000,7 @@ object InnerTubeClient {
         val root = postJson(
             endpoint = "next",
             body = body,
-            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext emptyList()
         val panels = mutableListOf<JsonObject>()
@@ -1017,8 +1032,8 @@ object InnerTubeClient {
                         ?.get("browseId")?.jsonPrimitive?.contentOrNull
                         ?.takeIf { it.startsWith("UC") }
                 }?.firstOrNull().orEmpty()
-            val thumbs = panel["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
-            val art = thumbs?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val thumbs = panel["thumbnail"].asObj()?.get("thumbnails").asArr()
+            val art = thumbs?.lastOrNull().asObj()?.get("url").asStr().orEmpty()
             val durationText = plainRunsText(panel["lengthText"])
             Track(
                 videoId = vid,
@@ -1113,19 +1128,19 @@ object InnerTubeClient {
     }
 
     private fun runText(flexColumn: JsonElement?): String? =
-        flexColumn?.jsonObject
-            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
-            ?.get("text")?.jsonObject
-            ?.get("runs")?.jsonArray
-            ?.firstOrNull()?.jsonObject
-            ?.get("text")?.jsonPrimitive?.contentOrNull
+        flexColumn.asObj()
+            ?.get("musicResponsiveListItemFlexColumnRenderer").asObj()
+            ?.get("text").asObj()
+            ?.get("runs").asArr()
+            ?.firstOrNull().asObj()
+            ?.get("text").asStr()
 
     private fun runsJoined(flexColumn: JsonElement?): String =
-        flexColumn?.jsonObject
-            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
-            ?.get("text")?.jsonObject
-            ?.get("runs")?.jsonArray
-            ?.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+        flexColumn.asObj()
+            ?.get("musicResponsiveListItemFlexColumnRenderer").asObj()
+            ?.get("text").asObj()
+            ?.get("runs").asArr()
+            ?.joinToString("") { it.asObj()?.get("text").asStr().orEmpty() }
             ?.trim()
             .orEmpty()
 }
