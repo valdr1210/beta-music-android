@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Better Music Android" width="100%" />
+  <img src="assets/banner.svg" alt="βeta Music Android" width="100%" />
 </p>
 
 An Android YouTube Music client written in Kotlin with Jetpack Compose, Material Design 3, and Media3. Built with R8 minification enabled, keeping the release APK around `2.6 MB`.

@@ -1,31 +1,45 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" fill="none">
   <defs>
-    <radialGradient id="waveA" cx="0.78" cy="0.28" r="0.62">
-      <stop offset="0%" stop-color="#8A63D2" stop-opacity="0.44"/>
-      <stop offset="100%" stop-color="#1D1B20" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="waveB" cx="0.18" cy="0.82" r="0.54">
-      <stop offset="0%" stop-color="#EADDFF" stop-opacity="0.2"/>
-      <stop offset="100%" stop-color="#1D1B20" stop-opacity="0"/>
-    </radialGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#110F16"/>
+      <stop offset="55%" stop-color="#171422"/>
+      <stop offset="100%" stop-color="#211834"/>
+    </linearGradient>
+    <linearGradient id="ribbon1" x1="660" y1="320" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6750A4" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#9A7CE8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#EADDFF" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="arcGrad" x1="880" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EADDFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#6750A4" stop-opacity="0.04"/>
+    </linearGradient>
     <clipPath id="cardClip">
       <rect width="1200" height="320" rx="24"/>
     </clipPath>
   </defs>
   <g clip-path="url(#cardClip)">
-    <rect width="1200" height="320" fill="#141218"/>
-    <rect width="1200" height="320" fill="url(#waveA)"/>
-    <rect width="1200" height="320" fill="url(#waveB)"/>
-    <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="23.25" stroke="#49454F" stroke-opacity="0.55" stroke-width="1.5"/>
+    <rect width="1200" height="320" fill="url(#bg)"/>
 
-    <!-- Better Music thin mark -->
+    <!-- Concentric acoustic rings (Android) -->
+    <circle cx="1090" cy="160" r="110" stroke="url(#arcGrad)" stroke-width="1.4" fill="none"/>
+    <circle cx="1090" cy="160" r="175" stroke="url(#arcGrad)" stroke-width="1.4" fill="none"/>
+    <circle cx="1090" cy="160" r="245" stroke="url(#arcGrad)" stroke-width="1.2" fill="none"/>
+    <circle cx="1090" cy="160" r="320" stroke="url(#arcGrad)" stroke-width="1" fill="none"/>
+
+    <path d="M640 320 C760 220, 890 250, 1020 130 C1090 66, 1140 28, 1200 0 L1200 320 Z" fill="url(#ribbon1)"/>
+    <path d="M640 320 C760 220, 890 250, 1020 130 C1090 66, 1140 28, 1200 0" stroke="#EADDFF" stroke-opacity="0.24" stroke-width="1.5" fill="none"/>
+
+    <rect x="0.75" y="0.75" width="1198.5" height="318.5" rx="23.25" stroke="#CAC4D0" stroke-opacity="0.14" stroke-width="1.5"/>
+
+    <!-- βeta Music thin mark -->
     <g transform="translate(88, 100)">
-      <circle cx="60" cy="60" r="56" fill="#1D1B20" stroke="#938F99" stroke-width="3.2"/>
+      <circle cx="60" cy="60" r="56" fill="#18151F" stroke="#938F99" stroke-width="3.2"/>
       <circle cx="60" cy="60" r="46" stroke="#938F99" stroke-width="2.6" stroke-dasharray="14 10" stroke-linecap="round"/>
       <path d="M49 41 L80 60 L49 79 Z" fill="#EADDFF" stroke="#EADDFF" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
     </g>
 
-    <text x="242" y="152" fill="#E6E1E5" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="56" font-weight="700" letter-spacing="-1.2">Better Music Android</text>
+    <text x="242" y="152" fill="#E6E1E5" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="56" font-weight="700" letter-spacing="-1.2"><tspan fill="#EADDFF">β</tspan>eta Music Android</text>
     <text x="244" y="196" fill="#CAC4D0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="400">Material Design 3 YouTube Music player on Kotlin, Compose and Media3</text>
 
     <g transform="translate(244, 224)">

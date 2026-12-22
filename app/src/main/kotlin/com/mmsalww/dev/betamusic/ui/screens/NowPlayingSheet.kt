@@ -1,0 +1,492 @@
+package com.mmsalww.dev.betamusic.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mmsalww.dev.betamusic.data.Track
+import com.mmsalww.dev.betamusic.playback.PlaybackState
+import com.mmsalww.dev.betamusic.ui.components.ArtworkBox
+import com.mmsalww.dev.betamusic.ui.components.cleanArtistText
+import com.mmsalww.dev.betamusic.ui.components.formatTimeMs
+import com.mmsalww.dev.betamusic.ui.i18n.UiStrings
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NowPlayingSheet(
+    strings: UiStrings,
+    playback: PlaybackState,
+    isLiked: Boolean,
+    onDismiss: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onSetSleepTimer: (Int?) -> Unit,
+    onArtistClick: (String) -> Unit = {},
+) {
+    val track = playback.currentTrack ?: return
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showLyrics by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = null,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(30.dp))
+                }
+                Surface(
+                    selected = showLyrics,
+                    onClick = { showLyrics = !showLyrics },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (showLyrics) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                    border = if (showLyrics) {
+                        null
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(min = 148.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lyrics,
+                            contentDescription = null,
+                            tint = if (showLyrics) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.lyricsTab,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (showLyrics) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (showLyrics) {
+                    IconButton(
+                        onClick = { onToggleLike(track) },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    ) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            if (showLyrics) {
+                val activeIndex = playback.lyrics.indexOfLast { it.timeMs <= playback.positionMs }.coerceAtLeast(0)
+                val listState = rememberLazyListState()
+                LaunchedEffect(activeIndex) {
+                    if (playback.lyrics.isNotEmpty()) {
+                        listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+                    }
+                }
+                val cardBg = MaterialTheme.colorScheme.surfaceContainerLow
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(cardBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (playback.lyrics.isEmpty()) {
+                        Text(
+                            text = strings.lyricsNotFound,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 72.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            val isSynced = playback.lyrics.any { it.timeMs > 0L }
+                            itemsIndexed(
+                                items = playback.lyrics,
+                                key = { index, line -> "${index}_${line.timeMs}" },
+                                contentType = { _, _ -> "lyric_line" },
+                            ) { index, line ->
+                                val isActive = isSynced && index == activeIndex && line.timeMs > 0L
+                                val distance = kotlin.math.abs(index - activeIndex)
+                                val targetAlpha = when {
+                                    !isSynced -> 0.92f
+                                    isActive -> 1f
+                                    distance == 1 -> 0.58f
+                                    distance == 2 -> 0.38f
+                                    else -> 0.24f
+                                }
+                                val activeProgress by animateFloatAsState(
+                                    targetValue = if (!isSynced || isActive) 1f else 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                    label = "lyricProgress",
+                                )
+                                val restOffset = if (index < activeIndex) -6f else 6f
+                                val animColor by animateColorAsState(
+                                    targetValue = if (isActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+                                    label = "lyricColor",
+                                )
+                                Text(
+                                    text = line.text,
+                                    style = if (isSynced) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
+                                    fontWeight = if (isSynced) FontWeight.Bold else FontWeight.Medium,
+                                    color = animColor,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            alpha = if (!isSynced) 0.92f else (targetAlpha + 0.25f * activeProgress).coerceIn(0.24f, 1f)
+                                            val s = 0.9f + 0.1f * activeProgress
+                                            scaleX = s
+                                            scaleY = s
+                                            translationY = restOffset * (1f - activeProgress)
+                                            transformOrigin = TransformOrigin(0f, 0.5f)
+                                        }
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = line.timeMs > 0L) { onSeek(line.timeMs) }
+                                        .padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+
+                        // Top & bottom gradient fade masks for smooth dissolve
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(cardBg, Color.Transparent),
+                                    ),
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(80.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, cardBg),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ArtworkBox(
+                        url = track.artworkUrl,
+                        contentDescription = track.title,
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .aspectRatio(1f),
+                        cornerRadius = 28,
+                        hdSize = 1080,
+                    )
+                }
+            }
+
+            if (!showLyrics) {
+                Spacer(Modifier.height(20.dp))
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val displayArtist = cleanArtistText(track.artist)
+                    Text(
+                        text = displayArtist,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = displayArtist.isNotBlank()) {
+                                onArtistClick(displayArtist)
+                            }
+                            .padding(vertical = 2.dp),
+                    )
+                    if (!playback.errorMessage.isNullOrBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = playback.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                val duration = playback.durationMs.coerceAtLeast(1L)
+                val serverFraction = (playback.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+                var scrubbing by remember(track.videoId) { mutableStateOf(false) }
+                var scrubFraction by remember(track.videoId) { mutableStateOf(0f) }
+                val displayFraction = if (scrubbing) scrubFraction else serverFraction
+                Slider(
+                    value = displayFraction,
+                    enabled = playback.durationMs > 0L,
+                    onValueChange = {
+                        scrubbing = true
+                        scrubFraction = it
+                    },
+                    onValueChangeFinished = {
+                        scrubbing = false
+                        onSeek((scrubFraction * duration).toLong())
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = formatTimeMs((displayFraction * duration).toLong()),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = formatTimeMs(playback.durationMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Spacer(Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = {
+                            val next = when (playback.sleepMinutesLeft) {
+                                null -> 15
+                                in 1..15 -> 30
+                                in 16..30 -> 60
+                                else -> null
+                            }
+                            onSetSleepTimer(next)
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = strings.sleepOff,
+                                tint = if (playback.sleepMinutesLeft != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(26.dp),
+                            )
+                            if (playback.sleepMinutesLeft != null) {
+                                Text(
+                                    text = "${playback.sleepMinutesLeft}m",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(onClick = onPrev, modifier = Modifier.size(52.dp)) {
+                        Icon(
+                            Icons.Rounded.SkipPrevious,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable(onClick = onTogglePlay),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (playback.isBuffering) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 3.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(38.dp),
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
+                        Icon(
+                            Icons.Rounded.SkipNext,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(34.dp),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { onToggleLike(track) },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (isLiked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}

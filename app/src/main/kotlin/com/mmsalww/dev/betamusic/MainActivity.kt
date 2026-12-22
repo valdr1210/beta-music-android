@@ -1,0 +1,440 @@
+package com.mmsalww.dev.betamusic
+
+import android.os.Bundle
+import android.webkit.CookieManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mmsalww.dev.betamusic.data.Track
+import com.mmsalww.dev.betamusic.playback.PlayerController
+import com.mmsalww.dev.betamusic.ui.components.MiniPlayerBar
+import com.mmsalww.dev.betamusic.ui.i18n.AppLanguage
+import com.mmsalww.dev.betamusic.ui.i18n.UiStrings
+import com.mmsalww.dev.betamusic.ui.i18n.stringsFor
+import com.mmsalww.dev.betamusic.ui.screens.AlbumScreen
+import com.mmsalww.dev.betamusic.ui.screens.ArtistScreen
+import com.mmsalww.dev.betamusic.ui.screens.HomeScreen
+import com.mmsalww.dev.betamusic.ui.screens.LibraryScreen
+import com.mmsalww.dev.betamusic.ui.screens.LoginDialog
+import com.mmsalww.dev.betamusic.ui.screens.NowPlayingSheet
+import com.mmsalww.dev.betamusic.ui.screens.SearchScreen
+import com.mmsalww.dev.betamusic.ui.screens.SettingsScreen
+import com.mmsalww.dev.betamusic.ui.theme.AccentPalette
+import com.mmsalww.dev.betamusic.ui.theme.AppThemeStyle
+import com.mmsalww.dev.betamusic.ui.theme.BetterMusicTheme
+import com.mmsalww.dev.betamusic.ui.theme.GruvboxAccent
+import com.mmsalww.dev.betamusic.ui.theme.parseHexColor
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        setContent {
+            BetterMusicApp(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+private fun BetterMusicApp(viewModel: MainViewModel) {
+    val settingsStore = viewModel.settingsStore
+    val playerController = viewModel.playerController
+
+    val ui by viewModel.uiState.collectAsStateWithLifecycle()
+    val settings by settingsStore.settings.collectAsStateWithLifecycle()
+    val likedTracks by settingsStore.likedTracks.collectAsStateWithLifecycle()
+    val history by settingsStore.history.collectAsStateWithLifecycle()
+    val historyLoaded by settingsStore.historyLoaded.collectAsStateWithLifecycle()
+    val authCookie by settingsStore.authCookie.collectAsStateWithLifecycle()
+    val accountInfo by settingsStore.accountInfo.collectAsStateWithLifecycle()
+
+    val currentVideoId by remember(playerController) {
+        playerController.state.map { it.currentTrack?.videoId }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val isPlaying by remember(playerController) {
+        playerController.state.map { it.isPlaying }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val queueIndex by remember(playerController) {
+        playerController.state.map { it.queueIndex }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = -1)
+    val queueSize by remember(playerController) {
+        playerController.state.map { it.queue.size }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = 0)
+
+    val language = AppLanguage.fromCode(settings.language)
+    val hl = language.code.substringBefore("_")
+    val gl = language.code.substringAfter("_", "RU")
+    val strings = stringsFor(language)
+    val style = AppThemeStyle.entries.firstOrNull { it.id == settings.themeStyle } ?: AppThemeStyle.MD3
+    val palette = AccentPalette.entries.firstOrNull { it.id == settings.palette } ?: AccentPalette.LAVENDER
+    val gruvbox = GruvboxAccent.entries.firstOrNull { it.id == settings.gruvboxAccent } ?: GruvboxAccent.YELLOW
+
+    LaunchedEffect(
+        settings.sponsorBlockEnabled,
+        settings.sponsorCategories,
+        settings.syncedLyricsEnabled,
+        settings.lyricsProvider,
+        authCookie,
+    ) {
+        playerController.updateFlags(
+            sponsorBlock = settings.sponsorBlockEnabled,
+            syncedLyrics = settings.syncedLyricsEnabled,
+            cookie = authCookie,
+            categories = settings.sponsorCategories,
+            provider = settings.lyricsProvider,
+        )
+    }
+
+    BackHandler(enabled = ui.selectedAlbum != null || ui.selectedArtist != null) {
+        if (ui.selectedAlbum != null) {
+            viewModel.clearSelectedAlbum()
+        } else {
+            viewModel.clearSelectedArtist()
+        }
+    }
+
+    LaunchedEffect(language.code, authCookie) {
+        viewModel.loadHome(hl = hl, gl = gl, cookie = authCookie)
+        viewModel.syncAuthState(hl = hl, gl = gl, cookie = authCookie)
+    }
+
+    val allLikedTracks = remember(likedTracks, ui.remoteLiked, ui.hiddenRemoteLikeIds) {
+        (likedTracks + ui.remoteLiked.filterNot { it.videoId in ui.hiddenRemoteLikeIds })
+            .distinctBy { it.videoId }
+    }
+    val likedIds = remember(allLikedTracks) { allLikedTracks.map { it.videoId }.toSet() }
+    val isSignedIn = !authCookie.isNullOrBlank()
+
+    LaunchedEffect(currentVideoId, likedIds) {
+        val isLiked = currentVideoId != null && currentVideoId in likedIds
+        playerController.updateLikeState(isLiked) { viewModel.toggleLikeSafe(it) }
+    }
+
+    // Auto-reset mix state if the user plays a track outside the current mix queue
+    val isMixActive = currentVideoId != null && currentVideoId in ui.mixActiveIds
+    LaunchedEffect(currentVideoId) {
+        if (currentVideoId != null && ui.mixActiveIds.isNotEmpty() && currentVideoId !in ui.mixActiveIds) {
+            viewModel.resetMix()
+        }
+    }
+
+    // Auto-refill Android multi-seed mix queue when fewer than 4 tracks remain
+    LaunchedEffect(currentVideoId, queueIndex, queueSize) {
+        if (!isMixActive || ui.mixRefilling || queueSize <= 0) return@LaunchedEffect
+        val remaining = queueSize - 1 - queueIndex
+        if (remaining >= 4) return@LaunchedEffect
+        viewModel.refillMixIfNeeded(hl = hl, gl = gl, cookie = authCookie)
+    }
+
+    LaunchedEffect(historyLoaded) {
+        if (!ui.didRestoreLastTrack && historyLoaded && currentVideoId == null) {
+            viewModel.markLastTrackRestored()
+            val last = history.firstOrNull()
+            if (last != null) {
+                playerController.restoreLastTrack(last, history)
+            }
+        }
+    }
+
+    val customAccentColor = remember(settings.palette, settings.gruvboxAccent, settings.themeStyle, settings.customAccentHex) {
+        val isCustom = if (settings.themeStyle == AppThemeStyle.GRUVBOX.id) {
+            settings.gruvboxAccent == "custom"
+        } else {
+            settings.palette == "custom"
+        }
+        if (isCustom) parseHexColor(settings.customAccentHex) else null
+    }
+
+    BetterMusicTheme(
+        style = style,
+        palette = palette,
+        gruvboxAccent = gruvbox,
+        customAccent = customAccentColor,
+        darkTheme = settings.darkMode,
+        dynamicColor = settings.dynamicColor,
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                Column {
+                    MiniPlayerBarHost(
+                        playerController = playerController,
+                        onExpand = { viewModel.setShowNowPlaying(true) },
+                    )
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        NavigationBarItem(
+                            selected = ui.activeTab == 0 && ui.selectedArtist == null && ui.selectedAlbum == null,
+                            onClick = { viewModel.setActiveTab(0) },
+                            icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                            label = { Text(strings.tabHome) },
+                        )
+                        NavigationBarItem(
+                            selected = ui.activeTab == 1 && ui.selectedArtist == null && ui.selectedAlbum == null,
+                            onClick = { viewModel.setActiveTab(1) },
+                            icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            label = { Text(strings.tabSearch) },
+                        )
+                        NavigationBarItem(
+                            selected = ui.activeTab == 2 && ui.selectedArtist == null && ui.selectedAlbum == null,
+                            onClick = { viewModel.setActiveTab(2) },
+                            icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
+                            label = { Text(strings.tabLibrary) },
+                        )
+                        NavigationBarItem(
+                            selected = ui.activeTab == 3 && ui.selectedArtist == null && ui.selectedAlbum == null,
+                            onClick = { viewModel.setActiveTab(3) },
+                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                            label = { Text(strings.tabSettings) },
+                        )
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                when (ui.activeTab) {
+                    0 -> HomeScreen(
+                        strings = strings,
+                        chips = ui.homeFeed.chips,
+                        speedDial = ui.homeFeed.speedDial,
+                        shelves = ui.homeFeed.shelves,
+                        recentTracks = history,
+                        likedIds = likedIds,
+                        currentVideoId = currentVideoId,
+                        isPlaying = isPlaying,
+                        isMixActive = isMixActive,
+                        onTogglePlayPause = { playerController.togglePlayPause() },
+                        isSignedIn = isSignedIn,
+                        accountInfo = accountInfo,
+                        isLoading = ui.homeLoading,
+                        hidePodcasts = settings.hidePodcasts,
+                        hideMixes = settings.hideMixes,
+                        hideVideos = settings.hideVideos,
+                        newDesign = settings.newDesign,
+                        onPlayTrack = { track, queue ->
+                            viewModel.resetMix()
+                            playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
+                        },
+                        onStartMix = { starter, queue ->
+                            viewModel.startMix(starter, queue, hl = hl, gl = gl, cookie = authCookie)
+                        },
+                        onToggleLike = { viewModel.toggleLikeSafe(it) },
+                        onChipClick = { chip ->
+                            viewModel.setSearchQuery(chip)
+                            viewModel.setActiveTab(1, clearOverlays = false)
+                            viewModel.runSearch(chip, hl = hl, gl = gl, cookie = authCookie)
+                        },
+                        onOpenSearch = { viewModel.setActiveTab(1, clearOverlays = false) },
+                        onOpenAccount = { if (isSignedIn) viewModel.setActiveTab(3, clearOverlays = false) else viewModel.setShowLogin(true) },
+                        onRetry = { viewModel.loadHome(hl = hl, gl = gl, cookie = authCookie) },
+                    )
+                    1 -> SearchScreen(
+                        strings = strings,
+                        query = ui.searchQuery,
+                        results = ui.searchResults,
+                        isLoading = ui.searchLoading,
+                        currentVideoId = currentVideoId,
+                        likedIds = likedIds,
+                        onQueryChange = { viewModel.setSearchQuery(it) },
+                        onSearch = { viewModel.runSearch(ui.searchQuery, hl = hl, gl = gl, cookie = authCookie) },
+                        onArtistClick = { artist -> viewModel.openArtist(artist, hl = hl, gl = gl, cookie = authCookie) },
+                        onPlayTrack = { track, queue ->
+                            playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
+                        },
+                        onToggleLike = { viewModel.toggleLikeSafe(it) },
+                    )
+                    2 -> LibraryScreen(
+                        strings = strings,
+                        likedTracks = allLikedTracks,
+                        currentVideoId = currentVideoId,
+                        onPlayTrack = { track, queue ->
+                            playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
+                        },
+                        onToggleLike = { viewModel.toggleLikeSafe(it) },
+                    )
+                    3 -> SettingsScreen(
+                        strings = strings,
+                        settings = settings,
+                        isSignedIn = isSignedIn,
+                        accountInfo = accountInfo,
+                        onOpenLogin = { viewModel.setShowLogin(true) },
+                        onSignOut = {
+                            settingsStore.setAuthCookie(null)
+                            CookieManager.getInstance().removeAllCookies(null)
+                        },
+                        onUpdate = { settingsStore.update(it) },
+                    )
+                }
+
+                ui.selectedArtist?.let { artist ->
+                    ArtistScreen(
+                        strings = strings,
+                        artist = artist,
+                        page = ui.artistPage,
+                        isLoading = ui.artistLoading,
+                        currentVideoId = currentVideoId,
+                        likedIds = likedIds,
+                        onBack = { viewModel.clearSelectedArtist() },
+                        onPlayTrack = { track, queue ->
+                            playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
+                        },
+                        onToggleLike = { viewModel.toggleLikeSafe(it) },
+                        onOpenAlbum = { viewModel.openAlbum(it, hl = hl, gl = gl, cookie = authCookie) },
+                        onOpenArtist = { viewModel.openArtist(it, hl = hl, gl = gl, cookie = authCookie) },
+                    )
+                }
+
+                ui.selectedAlbum?.let { album ->
+                    AlbumScreen(
+                        strings = strings,
+                        albumItem = album,
+                        page = ui.albumPage,
+                        isLoading = ui.albumLoading,
+                        currentVideoId = currentVideoId,
+                        likedIds = likedIds,
+                        onBack = { viewModel.clearSelectedAlbum() },
+                        onPlayTrack = { track, queue ->
+                            playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
+                        },
+                        onToggleLike = { viewModel.toggleLikeSafe(it) },
+                    )
+                }
+            }
+        }
+
+        if (ui.showLogin) {
+            LoginDialog(
+                strings = strings,
+                onDismiss = { viewModel.setShowLogin(false) },
+                onSignedIn = { cookie ->
+                    settingsStore.setAuthCookie(cookie)
+                    viewModel.setShowLogin(false)
+                },
+            )
+        }
+
+        if (ui.showNowPlaying && currentVideoId != null) {
+            NowPlayingSheetHost(
+                strings = strings,
+                playerController = playerController,
+                likedIds = likedIds,
+                onDismiss = { viewModel.setShowNowPlaying(false) },
+                onToggleLike = { viewModel.toggleLikeSafe(it) },
+                onArtistClick = { name, track -> viewModel.openArtistByName(name, track, hl = hl, gl = gl, cookie = authCookie) },
+            )
+        }
+
+        if (ui.artistPickerChoices.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { viewModel.clearArtistPicker() },
+                title = { Text(text = strings.chooseArtist) },
+                text = {
+                    Column {
+                        ui.artistPickerChoices.forEach { artistName ->
+                            Text(
+                                text = artistName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        viewModel.clearArtistPicker()
+                                        viewModel.openArtistByName(artistName, null, hl = hl, gl = gl, cookie = authCookie)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                            )
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { viewModel.clearArtistPicker() }) {
+                        Text(text = strings.cancel)
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerBarHost(
+    playerController: PlayerController,
+    onExpand: () -> Unit,
+) {
+    val playback by playerController.state.collectAsStateWithLifecycle()
+    if (playback.currentTrack != null) {
+        MiniPlayerBar(
+            playback = playback,
+            onExpand = onExpand,
+            onTogglePlay = { playerController.togglePlayPause() },
+            onNext = { playerController.skipNext() },
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingSheetHost(
+    strings: UiStrings,
+    playerController: PlayerController,
+    likedIds: Set<String>,
+    onDismiss: () -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onArtistClick: (String, Track?) -> Unit,
+) {
+    val playback by playerController.state.collectAsStateWithLifecycle()
+    val current = playback.currentTrack ?: return
+    NowPlayingSheet(
+        strings = strings,
+        playback = playback,
+        isLiked = current.videoId in likedIds,
+        onDismiss = onDismiss,
+        onTogglePlay = { playerController.togglePlayPause() },
+        onPrev = { playerController.skipPrevious() },
+        onNext = { playerController.skipNext() },
+        onSeek = { playerController.seekTo(it) },
+        onToggleLike = onToggleLike,
+        onSetSleepTimer = { playerController.setSleepTimer(it) },
+        onArtistClick = { name -> onArtistClick(name, current) },
+    )
+}

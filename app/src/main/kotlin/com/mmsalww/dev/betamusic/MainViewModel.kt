@@ -1,0 +1,343 @@
+package com.mmsalww.dev.betamusic
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mmsalww.dev.betamusic.data.AlbumPage
+import com.mmsalww.dev.betamusic.data.ArtistPage
+import com.mmsalww.dev.betamusic.data.ArtistResult
+import com.mmsalww.dev.betamusic.data.ArtistShelfItem
+import com.mmsalww.dev.betamusic.data.HomeFeed
+import com.mmsalww.dev.betamusic.data.InnerTubeClient
+import com.mmsalww.dev.betamusic.data.SearchResults
+import com.mmsalww.dev.betamusic.data.SettingsStore
+import com.mmsalww.dev.betamusic.data.Track
+import com.mmsalww.dev.betamusic.playback.PlayerController
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+private val vmSplitArtistRegex = Regex("""\s+(?:и|&|x|feat\.?|ft\.?)\s+|,\s*""", RegexOption.IGNORE_CASE)
+
+data class AppUiState(
+    val activeTab: Int = 0,
+    val showNowPlaying: Boolean = false,
+    val showLogin: Boolean = false,
+    val homeFeed: HomeFeed = HomeFeed(),
+    val homeLoading: Boolean = true,
+    val remoteLiked: List<Track> = emptyList(),
+    val hiddenRemoteLikeIds: Set<String> = emptySet(),
+    val searchQuery: String = "",
+    val searchResults: SearchResults = SearchResults(),
+    val searchLoading: Boolean = false,
+    val selectedArtist: ArtistResult? = null,
+    val artistPage: ArtistPage? = null,
+    val artistLoading: Boolean = false,
+    val selectedAlbum: ArtistShelfItem? = null,
+    val albumPage: AlbumPage? = null,
+    val albumLoading: Boolean = false,
+    val artistPickerChoices: List<String> = emptyList(),
+    val mixActiveIds: Set<String> = emptySet(),
+    val mixUsedSeeds: Set<String> = emptySet(),
+    val mixRefilling: Boolean = false,
+    val didRestoreLastTrack: Boolean = false,
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    val settingsStore = SettingsStore(application)
+    val playerController = PlayerController(application)
+
+    private val _uiState = MutableStateFlow(AppUiState())
+    val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
+
+    private var homeJob: Job? = null
+    private var searchJob: Job? = null
+    private var artistJob: Job? = null
+    private var artistByNameJob: Job? = null
+    private var albumJob: Job? = null
+    private var authJob: Job? = null
+
+    fun setActiveTab(tab: Int, clearOverlays: Boolean = true) {
+        _uiState.update {
+            if (clearOverlays) {
+                it.copy(activeTab = tab, selectedArtist = null, selectedAlbum = null)
+            } else {
+                it.copy(activeTab = tab)
+            }
+        }
+    }
+
+    fun setShowNowPlaying(show: Boolean) {
+        _uiState.update { it.copy(showNowPlaying = show) }
+    }
+
+    fun setShowLogin(show: Boolean) {
+        _uiState.update { it.copy(showLogin = show) }
+    }
+
+    fun setSearchQuery(query: String) {
+        _uiState.update {
+            it.copy(
+                searchQuery = query,
+                searchResults = if (query.isBlank()) SearchResults() else it.searchResults,
+            )
+        }
+    }
+
+    fun clearSelectedAlbum() {
+        _uiState.update { it.copy(selectedAlbum = null) }
+    }
+
+    fun clearSelectedArtist() {
+        _uiState.update { it.copy(selectedArtist = null) }
+    }
+
+    fun clearArtistPicker() {
+        _uiState.update { it.copy(artistPickerChoices = emptyList()) }
+    }
+
+    fun markLastTrackRestored() {
+        _uiState.update { it.copy(didRestoreLastTrack = true) }
+    }
+
+    fun resetMix() {
+        _uiState.update { it.copy(mixActiveIds = emptySet(), mixUsedSeeds = emptySet()) }
+    }
+
+    fun loadHome(hl: String, gl: String, cookie: String?) {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
+            _uiState.update { it.copy(homeLoading = true) }
+            val feed = InnerTubeClient.fetchHomeFeed(hl = hl, gl = gl, cookie = cookie)
+            _uiState.update { it.copy(homeFeed = feed, homeLoading = false) }
+        }
+    }
+
+    fun syncAuthState(hl: String, gl: String, cookie: String?) {
+        authJob?.cancel()
+        if (cookie.isNullOrBlank()) {
+            _uiState.update { it.copy(remoteLiked = emptyList(), hiddenRemoteLikeIds = emptySet()) }
+            return
+        }
+        authJob = viewModelScope.launch {
+            val liked = InnerTubeClient.fetchLikedSongs(cookie = cookie, hl = hl, gl = gl)
+            _uiState.update { it.copy(remoteLiked = liked) }
+            InnerTubeClient.fetchAccountInfo(cookie = cookie, hl = hl, gl = gl)?.let {
+                settingsStore.setAccountInfo(it)
+            }
+        }
+    }
+
+    fun runSearch(query: String, hl: String, gl: String, cookie: String?) {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            _uiState.update { it.copy(searchLoading = true) }
+            val results = InnerTubeClient.searchAll(query, hl = hl, gl = gl, cookie = cookie)
+            _uiState.update { it.copy(searchResults = results, searchLoading = false) }
+        }
+    }
+
+    fun openArtist(artist: ArtistResult, hl: String, gl: String, cookie: String?) {
+        artistJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedAlbum = null,
+                selectedArtist = artist,
+                artistPage = null,
+                artistLoading = true,
+            )
+        }
+        artistJob = viewModelScope.launch {
+            val page = InnerTubeClient.fetchArtistPage(
+                browseId = artist.browseId,
+                fallbackName = artist.name,
+                fallbackSubtitle = artist.subtitle,
+                fallbackArtwork = artist.artworkUrl,
+                hl = hl,
+                gl = gl,
+                cookie = cookie,
+            )
+            _uiState.update { it.copy(artistPage = page, artistLoading = false) }
+        }
+    }
+
+    fun openAlbum(item: ArtistShelfItem, hl: String, gl: String, cookie: String?) {
+        val bid = item.browseId ?: return
+        if (bid.isBlank()) return
+        albumJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedAlbum = item,
+                albumPage = null,
+                albumLoading = true,
+            )
+        }
+        albumJob = viewModelScope.launch {
+            val page = InnerTubeClient.fetchAlbumPage(
+                browseId = bid,
+                fallbackTitle = item.title,
+                fallbackSubtitle = item.subtitle,
+                fallbackArtwork = item.artworkUrl,
+                hl = hl,
+                gl = gl,
+                cookie = cookie,
+            )
+            _uiState.update { it.copy(albumPage = page, albumLoading = false) }
+        }
+    }
+
+    fun openArtistByName(rawName: String, sourceTrack: Track?, hl: String, gl: String, cookie: String?) {
+        val split = rawName
+            .split(vmSplitArtistRegex)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (split.size > 1) {
+            _uiState.update { it.copy(artistPickerChoices = split) }
+            return
+        }
+        val targetName = split.firstOrNull() ?: rawName.trim()
+        if (targetName.isBlank()) return
+        _uiState.update { it.copy(showNowPlaying = false) }
+        val directId = sourceTrack?.artistBrowseId?.takeIf { it.startsWith("UC") }
+        if (directId != null) {
+            openArtist(ArtistResult(browseId = directId, name = targetName), hl, gl, cookie)
+            return
+        }
+        artistByNameJob?.cancel()
+        artistByNameJob = viewModelScope.launch {
+            val exactId = if (sourceTrack != null) {
+                InnerTubeClient.fetchTrackArtistBrowseId(
+                    videoId = sourceTrack.videoId,
+                    hl = hl,
+                    gl = gl,
+                    cookie = cookie,
+                )
+            } else {
+                null
+            }
+            if (exactId != null) {
+                openArtist(ArtistResult(browseId = exactId, name = targetName), hl, gl, cookie)
+            } else {
+                val res = InnerTubeClient.searchAll(targetName, hl = hl, gl = gl, cookie = cookie)
+                val found = res.artists.firstOrNull { it.name.equals(targetName, ignoreCase = true) }
+                    ?: res.artists.firstOrNull()
+                if (found != null) {
+                    openArtist(found, hl, gl, cookie)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            searchQuery = targetName,
+                            activeTab = 1,
+                            selectedArtist = null,
+                            selectedAlbum = null,
+                            searchResults = res,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleLikeSafe(track: Track) {
+        val state = _uiState.value
+        val isRemote = state.remoteLiked.any { it.videoId == track.videoId }
+        val isLocal = settingsStore.likedTracks.value.any { it.videoId == track.videoId }
+        if (isRemote && track.videoId !in state.hiddenRemoteLikeIds && !isLocal) {
+            _uiState.update { it.copy(hiddenRemoteLikeIds = it.hiddenRemoteLikeIds + track.videoId) }
+        } else if (isRemote && track.videoId in state.hiddenRemoteLikeIds) {
+            _uiState.update { it.copy(hiddenRemoteLikeIds = it.hiddenRemoteLikeIds - track.videoId) }
+        } else {
+            settingsStore.toggleLike(track)
+        }
+    }
+
+    fun startMix(starter: Track, queue: List<Track>, hl: String, gl: String, cookie: String?) {
+        val history = settingsStore.history.value
+        val likedTracks = settingsStore.likedTracks.value
+        val initialIds = (queue.map { it.videoId } + starter.videoId).toSet()
+        _uiState.update { it.copy(mixActiveIds = initialIds) }
+        playerController.playTrack(starter, queue) { settingsStore.recordHistory(it) }
+
+        val recentIds = history.take(30).mapTo(mutableSetOf()) { it.videoId }
+        val seedCandidates = (listOf(starter) + queue + likedTracks.shuffled() + history.drop(3).shuffled())
+            .distinctBy { it.videoId }
+        val seeds = mutableListOf<String>()
+        val usedArtists = mutableSetOf<String>()
+        for (tr in seedCandidates) {
+            if (seeds.size >= 4) break
+            val a = tr.artist.trim().lowercase(Locale.ROOT)
+            if (a.isNotEmpty() && a in usedArtists) continue
+            seeds.add(tr.videoId)
+            if (a.isNotEmpty()) usedArtists.add(a)
+        }
+        _uiState.update { it.copy(mixUsedSeeds = seeds.toSet()) }
+        viewModelScope.launch {
+            val related = InnerTubeClient.fetchMultiSeedMix(
+                seedVideoIds = seeds,
+                excludeIds = recentIds + starter.videoId,
+                cookie = cookie,
+                hl = hl,
+                gl = gl,
+            )
+            if (related.isNotEmpty()) {
+                _uiState.update { it.copy(mixActiveIds = it.mixActiveIds + related.map { t -> t.videoId }) }
+            }
+            playerController.appendMixTracks(related, recentIds = recentIds)
+        }
+    }
+
+    fun refillMixIfNeeded(hl: String, gl: String, cookie: String?) {
+        val state = _uiState.value
+        if (state.mixRefilling) return
+        _uiState.update { it.copy(mixRefilling = true) }
+        viewModelScope.launch {
+            try {
+                val history = settingsStore.history.value
+                val likedTracks = settingsStore.likedTracks.value
+                val recentIds = history.take(30).mapTo(mutableSetOf()) { it.videoId }
+                val homePool = state.homeFeed.shelves.flatMap { it.items } +
+                    state.homeFeed.speedDial +
+                    likedTracks.shuffled()
+                val freshCandidates = homePool
+                    .distinctBy { it.videoId }
+                    .filter { it.videoId !in state.mixUsedSeeds && it.videoId !in state.mixActiveIds }
+                    .shuffled()
+                val freshSeeds = mutableListOf<String>()
+                val usedArtists = mutableSetOf<String>()
+                for (tr in freshCandidates) {
+                    if (freshSeeds.size >= 2) break
+                    val a = tr.artist.trim().lowercase(Locale.ROOT)
+                    if (a.isNotEmpty() && a in usedArtists) continue
+                    freshSeeds.add(tr.videoId)
+                    if (a.isNotEmpty()) usedArtists.add(a)
+                }
+                if (freshSeeds.isNotEmpty()) {
+                    _uiState.update { it.copy(mixUsedSeeds = it.mixUsedSeeds + freshSeeds) }
+                    val extra = InnerTubeClient.fetchMultiSeedMix(
+                        seedVideoIds = freshSeeds,
+                        excludeIds = recentIds + _uiState.value.mixActiveIds,
+                        cookie = cookie,
+                        hl = hl,
+                        gl = gl,
+                    )
+                    if (extra.isNotEmpty()) {
+                        _uiState.update { it.copy(mixActiveIds = it.mixActiveIds + extra.map { t -> t.videoId }) }
+                        playerController.appendMixTracks(extra, recentIds = recentIds)
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(mixRefilling = false) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        playerController.release()
+        super.onCleared()
+    }
+}
