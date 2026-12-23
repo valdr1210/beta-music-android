@@ -511,16 +511,20 @@ private fun CustomColorDialog(
     val initHsv = remember(initialColor) {
         FloatArray(3).also { android.graphics.Color.colorToHSV(initialColor.toArgb(), it) }
     }
-    var hue by remember { mutableFloatStateOf(initHsv[0]) }
-    var sat by remember { mutableFloatStateOf(initHsv[1]) }
-    var value by remember { mutableFloatStateOf(initHsv[2].coerceIn(0.3f, 1f)) }
+    var hue by remember(initialHex) { mutableFloatStateOf(initHsv[0]) }
+    var sat by remember(initialHex) { mutableFloatStateOf(initHsv[1]) }
+    var value by remember(initialHex) { mutableFloatStateOf(initHsv[2].coerceIn(0.3f, 1f)) }
     val previewColor = remember(hue, sat, value) {
         Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)))
     }
     val hexFromHsv = remember(previewColor) {
         String.format(java.util.Locale.ROOT, "#%06X", 0xFFFFFF and previewColor.toArgb())
     }
-    var hexInput by remember(hexFromHsv) { mutableStateOf(hexFromHsv) }
+    var hexInput by remember(initialHex) { mutableStateOf(hexFromHsv) }
+    val syncHexFromHsv = {
+        val c = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)))
+        hexInput = String.format(java.util.Locale.ROOT, "#%06X", 0xFFFFFF and c.toArgb())
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -546,15 +550,15 @@ private fun CustomColorDialog(
 
                 Column {
                     Text("Оттенок", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(value = hue, onValueChange = { hue = it }, valueRange = 0f..360f)
+                    Slider(value = hue, onValueChange = { hue = it; syncHexFromHsv() }, valueRange = 0f..360f)
                 }
                 Column {
                     Text("Насыщенность", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(value = sat, onValueChange = { sat = it }, valueRange = 0f..1f)
+                    Slider(value = sat, onValueChange = { sat = it; syncHexFromHsv() }, valueRange = 0f..1f)
                 }
                 Column {
                     Text("Яркость", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(value = value, onValueChange = { value = it }, valueRange = 0.3f..1f)
+                    Slider(value = value, onValueChange = { value = it; syncHexFromHsv() }, valueRange = 0.3f..1f)
                 }
 
                 OutlinedTextField(

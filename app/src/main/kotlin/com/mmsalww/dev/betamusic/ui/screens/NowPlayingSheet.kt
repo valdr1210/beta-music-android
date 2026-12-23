@@ -182,12 +182,15 @@ fun NowPlayingSheet(
             if (showLyrics) {
                 val isSynced = remember(playback.lyrics) { playback.lyrics.any { it.timeMs > 0L } }
                 val activeIndex = if (isSynced) {
-                    playback.lyrics.indexOfLast { it.timeMs <= playback.positionMs }.coerceAtLeast(0)
+                    playback.lyrics.indexOfLast { it.timeMs <= playback.positionMs }
                 } else {
-                    0
+                    -1
                 }
                 val listState = rememberLazyListState()
-                LaunchedEffect(activeIndex, isSynced) {
+                LaunchedEffect(track.videoId) {
+                    listState.scrollToItem(0)
+                }
+                LaunchedEffect(activeIndex, isSynced, track.videoId) {
                     if (isSynced && playback.lyrics.isNotEmpty() && !listState.isScrollInProgress) {
                         listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
                     }

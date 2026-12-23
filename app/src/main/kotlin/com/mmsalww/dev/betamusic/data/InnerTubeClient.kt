@@ -54,6 +54,11 @@ object InnerTubeClient {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AlbumPage>?): Boolean = size > 20
     }
 
+    fun clearCaches() {
+        synchronized(artistCache) { artistCache.clear() }
+        synchronized(albumCache) { albumCache.clear() }
+    }
+
     private fun extractCookieValue(cookie: String, name: String): String? {
         return cookie.split(";")
             .map { it.trim() }
@@ -1064,9 +1069,13 @@ object InnerTubeClient {
         val buckets = coroutineScope {
             uniqueSeeds.map { seed ->
                 async {
-                    runCatching {
+                    try {
                         fetchMixRecommendations(seed, cookie = cookie, hl = hl, gl = gl)
-                    }.getOrDefault(emptyList())
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
                 }
             }.awaitAll()
         }.filter { it.isNotEmpty() }

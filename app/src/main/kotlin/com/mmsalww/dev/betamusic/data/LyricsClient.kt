@@ -35,7 +35,9 @@ object LyricsClient {
                     ?: fetchLyricsOvh(title, artist)
             }
         }
-        synchronized(cache) { cache[key] = result }
+        if (result.isNotEmpty()) {
+            synchronized(cache) { cache[key] = result }
+        }
         result
     }
 
@@ -56,7 +58,10 @@ object LyricsClient {
         getJsonString("https://lrclib.net/api/search?q=$q")?.let { body ->
             val arr = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull().orEmpty()
             val matching = arr.mapNotNull { runCatching { it.jsonObject }.getOrNull() }
-                .filter { isTitleMatch(title, it["trackName"]?.jsonPrimitive?.contentOrNull) }
+                .filter {
+                    isTitleMatch(title, it["trackName"]?.jsonPrimitive?.contentOrNull) &&
+                        isArtistMatch(artist, it["artistName"]?.jsonPrimitive?.contentOrNull)
+                }
             for (obj in matching) {
                 val synced = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull
                 if (!synced.isNullOrBlank()) return parseLrc(synced)
@@ -75,7 +80,9 @@ object LyricsClient {
         if (candidateTitle.isNullOrBlank()) return false
         val expNorm = expectedTitle.lowercase(java.util.Locale.ROOT).trim()
         val candNorm = candidateTitle.lowercase(java.util.Locale.ROOT).trim()
-        if (expNorm == candNorm || candNorm.contains(expNorm) || expNorm.contains(candNorm)) {
+        if (expNorm == candNorm) return true
+        val shorter = minOf(expNorm.length, candNorm.length)
+        if (shorter >= 4 && (candNorm.contains(expNorm) || expNorm.contains(candNorm))) {
             return true
         }
         val expTokens = expNorm.split(tokenSplitRegex).filter { it.length >= 2 }.toSet()
@@ -83,6 +90,18 @@ object LyricsClient {
         if (expTokens.isEmpty() || candTokens.isEmpty()) return false
         val overlap = expTokens.intersect(candTokens).size
         return overlap * 2 >= expTokens.size
+    }
+
+    private fun isArtistMatch(expectedArtist: String, candidateArtist: String?): Boolean {
+        if (expectedArtist.isBlank()) return true
+        if (candidateArtist.isNullOrBlank()) return false
+        val expNorm = expectedArtist.lowercase(java.util.Locale.ROOT).trim()
+        val candNorm = candidateArtist.lowercase(java.util.Locale.ROOT).trim()
+        if (expNorm == candNorm) return true
+        val expTokens = expNorm.split(tokenSplitRegex).filter { it.length >= 2 }.toSet()
+        val candTokens = candNorm.split(tokenSplitRegex).filter { it.length >= 2 }.toSet()
+        if (expTokens.isEmpty() || candTokens.isEmpty()) return false
+        return expTokens.any { it in candTokens }
     }
 
     private fun parseLrclibObj(obj: kotlinx.serialization.json.JsonObject): List<LyricLine> {

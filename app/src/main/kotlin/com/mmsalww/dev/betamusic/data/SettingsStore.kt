@@ -62,12 +62,12 @@ class SettingsStore(context: Context) {
                 pendingLikesAdded.clear()
                 pendingLikesRemoved.clear()
                 pendingHistoryAdded.clear()
+                _likedTracks.value = mergedLikes
+                _history.value = mergedHistory
+                if (needsSaveLikes) saveTracks("liked_tracks", mergedLikes)
+                if (needsSaveHistory) saveTracks("history_tracks", mergedHistory)
             }
-            _likedTracks.value = mergedLikes
-            _history.value = mergedHistory
             _historyLoaded.value = true
-            if (needsSaveLikes) prefs.edit().putString("liked_tracks", json.encodeToString(mergedLikes)).apply()
-            if (needsSaveHistory) prefs.edit().putString("history_tracks", json.encodeToString(mergedHistory)).apply()
         }
     }
 
@@ -204,14 +204,14 @@ class SettingsStore(context: Context) {
             } else {
                 shouldSave = true
             }
+            _likedTracks.update { current ->
+                val exists = current.any { it.videoId == track.videoId }
+                val next = if (exists) current.filterNot { it.videoId == track.videoId } else listOf(track) + current
+                nextSnapshot = next
+                next
+            }
+            if (shouldSave) saveTracks("liked_tracks", nextSnapshot)
         }
-        _likedTracks.update { current ->
-            val exists = current.any { it.videoId == track.videoId }
-            val next = if (exists) current.filterNot { it.videoId == track.videoId } else listOf(track) + current
-            nextSnapshot = next
-            next
-        }
-        if (shouldSave) saveTracks("liked_tracks", nextSnapshot)
     }
 
     fun recordHistory(track: Track) {
@@ -224,12 +224,12 @@ class SettingsStore(context: Context) {
             } else {
                 shouldSave = true
             }
+            _history.update { current ->
+                val next = (listOf(track) + current.filterNot { it.videoId == track.videoId }).take(50)
+                nextSnapshot = next
+                next
+            }
+            if (shouldSave) saveTracks("history_tracks", nextSnapshot)
         }
-        _history.update { current ->
-            val next = (listOf(track) + current.filterNot { it.videoId == track.videoId }).take(50)
-            nextSnapshot = next
-            next
-        }
-        if (shouldSave) saveTracks("history_tracks", nextSnapshot)
     }
 }

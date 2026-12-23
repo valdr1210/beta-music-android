@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mmsalww.dev.betamusic.data.Track
@@ -84,7 +87,11 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { _ -> }
+    ) { granted ->
+        if (granted) {
+            viewModel.playerController.refreshNotification()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -215,11 +222,12 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
     }
 
     LaunchedEffect(historyLoaded) {
-        if (!ui.didRestoreLastTrack && historyLoaded && currentVideoId == null) {
+        if (!ui.didRestoreLastTrack && historyLoaded && playerController.state.value.currentTrack == null) {
+            val latestHistory = settingsStore.history.value
             viewModel.markLastTrackRestored()
-            val last = history.firstOrNull()
+            val last = latestHistory.firstOrNull()
             if (last != null) {
-                playerController.restoreLastTrack(last, history)
+                playerController.restoreLastTrack(last, latestHistory)
             }
         }
     }
@@ -255,25 +263,25 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                             selected = ui.activeTab == 0 && ui.selectedArtist == null && ui.selectedAlbum == null,
                             onClick = { viewModel.setActiveTab(0) },
                             icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                            label = { Text(strings.tabHome) },
+                            label = { Text(strings.tabHome, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                         NavigationBarItem(
                             selected = ui.activeTab == 1 && ui.selectedArtist == null && ui.selectedAlbum == null,
                             onClick = { viewModel.setActiveTab(1) },
                             icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            label = { Text(strings.tabSearch) },
+                            label = { Text(strings.tabSearch, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                         NavigationBarItem(
                             selected = ui.activeTab == 2 && ui.selectedArtist == null && ui.selectedAlbum == null,
                             onClick = { viewModel.setActiveTab(2) },
                             icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
-                            label = { Text(strings.tabLibrary) },
+                            label = { Text(strings.tabLibrary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                         NavigationBarItem(
                             selected = ui.activeTab == 3 && ui.selectedArtist == null && ui.selectedAlbum == null,
                             onClick = { viewModel.setActiveTab(3) },
                             icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                            label = { Text(strings.tabSettings) },
+                            label = { Text(strings.tabSettings, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                     }
                 }
@@ -331,6 +339,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                         onSearch = { viewModel.runSearch(ui.searchQuery, hl = hl, gl = gl, cookie = authCookie) },
                         onArtistClick = { artist -> viewModel.openArtist(artist, hl = hl, gl = gl, cookie = authCookie) },
                         onPlayTrack = { track, queue ->
+                            viewModel.resetMix()
                             playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
                         },
                         onToggleLike = { viewModel.toggleLikeSafe(it) },
@@ -340,6 +349,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                         likedTracks = allLikedTracks,
                         currentVideoId = currentVideoId,
                         onPlayTrack = { track, queue ->
+                            viewModel.resetMix()
                             playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
                         },
                         onToggleLike = { viewModel.toggleLikeSafe(it) },
@@ -351,6 +361,8 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                         accountInfo = accountInfo,
                         onOpenLogin = { viewModel.setShowLogin(true) },
                         onSignOut = {
+                            playerController.onSignOut()
+                            com.mmsalww.dev.betamusic.data.InnerTubeClient.clearCaches()
                             settingsStore.setAuthCookie(null)
                             val cm = CookieManager.getInstance()
                             cm.removeAllCookies { cm.flush() }
@@ -370,6 +382,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                         likedIds = likedIds,
                         onBack = { viewModel.clearSelectedArtist() },
                         onPlayTrack = { track, queue ->
+                            viewModel.resetMix()
                             playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
                         },
                         onToggleLike = { viewModel.toggleLikeSafe(it) },
@@ -388,6 +401,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                         likedIds = likedIds,
                         onBack = { viewModel.clearSelectedAlbum() },
                         onPlayTrack = { track, queue ->
+                            viewModel.resetMix()
                             playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
                         },
                         onToggleLike = { viewModel.toggleLikeSafe(it) },
@@ -425,6 +439,9 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             Button(
                                 onClick = {
@@ -442,6 +459,8 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                                 Text(
                                     text = strings.download,
                                     style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                             }
                             IconButton(
@@ -488,7 +507,9 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                 onDismissRequest = { viewModel.clearArtistPicker() },
                 title = { Text(text = strings.chooseArtist) },
                 text = {
-                    Column {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                    ) {
                         ui.artistPickerChoices.forEach { artistName ->
                             Text(
                                 text = artistName,

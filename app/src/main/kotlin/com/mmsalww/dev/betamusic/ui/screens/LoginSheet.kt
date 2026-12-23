@@ -47,14 +47,6 @@ fun LoginDialog(
     var didFinishSignIn by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.stopLoading()
-            webViewRef?.destroy()
-            webViewRef = null
-        }
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -137,9 +129,15 @@ fun LoginDialog(
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com").orEmpty()
-                                    val hasAuth = cookie.contains("SAPISID=") || cookie.contains("__Secure-3PAPISID=")
-                                    val host = runCatching { android.net.Uri.parse(url.orEmpty()).host?.lowercase(java.util.Locale.ROOT) }.getOrNull()
-                                    if (hasAuth && host == "music.youtube.com" && !didFinishSignIn) {
+                                    val cookieNames = cookie.split(';').mapNotNull { part ->
+                                        val eq = part.indexOf('=')
+                                        if (eq > 0) part.substring(0, eq).trim() else null
+                                    }.toSet()
+                                    val hasAuth = "SAPISID" in cookieNames || "__Secure-3PAPISID" in cookieNames
+                                    val parsed = runCatching { android.net.Uri.parse(url.orEmpty()) }.getOrNull()
+                                    val isHttps = parsed?.scheme?.equals("https", ignoreCase = true) == true
+                                    val host = parsed?.host?.lowercase(java.util.Locale.ROOT)
+                                    if (hasAuth && isHttps && host == "music.youtube.com" && !didFinishSignIn) {
                                         didFinishSignIn = true
                                         readyCookie = cookie
                                         CookieManager.getInstance().flush()
@@ -152,6 +150,11 @@ fun LoginDialog(
 
                             loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com")
                         }
+                    },
+                    onRelease = { view ->
+                        view.stopLoading()
+                        view.destroy()
+                        if (webViewRef === view) webViewRef = null
                     },
                 )
             }

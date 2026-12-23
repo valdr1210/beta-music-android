@@ -63,6 +63,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<AppUiState> = _uiState.asStateFlow()
 
     private var homeJob: Job? = null
+    private var mixJob: Job? = null
+    private var mixRefillJob: Job? = null
+    private var mixGeneration: Long = 0L
     private var searchJob: Job? = null
     private var artistJob: Job? = null
     private var artistByNameJob: Job? = null
@@ -106,8 +109,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun isNewerSemver(remote: String, local: String): Boolean {
-        val rParts = remote.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
-        val lParts = local.trimStart('v', 'V').split('.').map { it.toIntOrNull() ?: 0 }
+        val parseCore = { v: String ->
+            v.trimStart('v', 'V').substringBefore('-').substringBefore('+')
+                .split('.').map { it.toIntOrNull() ?: 0 }
+        }
+        val rParts = parseCore(remote)
+        val lParts = parseCore(local)
         for (i in 0 until 3) {
             val rv = rParts.getOrElse(i) { 0 }
             val lv = lParts.getOrElse(i) { 0 }
@@ -117,6 +124,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setActiveTab(tab: Int, clearOverlays: Boolean = true) {
+        if (clearOverlays) {
+            artistByNameJob?.cancel()
+        }
         _uiState.update {
             if (clearOverlays) {
                 it.copy(activeTab = tab, selectedArtist = null, selectedAlbum = null)
@@ -135,19 +145,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSearchQuery(query: String) {
+        if (query.isBlank()) {
+            searchJob?.cancel()
+        }
         _uiState.update {
             it.copy(
                 searchQuery = query,
+                searchLoading = if (query.isBlank()) false else it.searchLoading,
                 searchResults = if (query.isBlank()) SearchResults() else it.searchResults,
             )
         }
     }
 
     fun clearSelectedAlbum() {
+        albumJob?.cancel()
         _uiState.update { it.copy(selectedAlbum = null) }
     }
 
     fun clearSelectedArtist() {
+        artistJob?.cancel()
+        artistByNameJob?.cancel()
         _uiState.update { it.copy(selectedArtist = null) }
     }
 
@@ -160,7 +177,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetMix() {
-        _uiState.update { it.copy(mixActiveIds = emptySet(), mixUsedSeeds = emptySet()) }
+        mixGeneration += 1L
+        mixJob?.cancel()
+        mixRefillJob?.cancel()
+        _uiState.update { it.copy(mixActiveIds = emptySet(), mixUsedSeeds = emptySet(), mixRefilling = false) }
     }
 
     fun loadHome(hl: String, gl: String, cookie: String?) {
@@ -168,7 +188,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         homeJob = viewModelScope.launch {
             _uiState.update { it.copy(homeLoading = true) }
             val feed = InnerTubeClient.fetchHomeFeed(hl = hl, gl = gl, cookie = cookie)
-            _uiState.update { it.copy(homeFeed = feed, homeLoading = false) }
+            _uiState.update { cur ->
+                val keepOld = feed.shelves.isEmpty() && feed.speedDial.isEmpty() &&
+                    (cur.homeFeed.shelves.isNotEmpty() || cur.homeFeed.speedDial.isNotEmpty())
+                cur.copy(
+                    homeFeed = if (keepOld) cur.homeFeed else feed,
+                    homeLoading = false,
+                )
+            }
         }
     }
 
@@ -197,6 +224,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openArtist(artist: ArtistResult, hl: String, gl: String, cookie: String?) {
+        artistByNameJob?.cancel()
+        albumJob?.cancel()
         artistJob?.cancel()
         _uiState.update {
             it.copy(
@@ -223,6 +252,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openAlbum(item: ArtistShelfItem, hl: String, gl: String, cookie: String?) {
         val bid = item.browseId ?: return
         if (bid.isBlank()) return
+        artistByNameJob?.cancel()
         albumJob?.cancel()
         _uiState.update {
             it.copy(
@@ -319,10 +349,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startMix(starter: Track, queue: List<Track>, hl: String, gl: String, cookie: String?) {
+        mixGeneration += 1L
+        val myGen = mixGeneration
+        mixJob?.cancel()
+        mixRefillJob?.cancel()
         val history = settingsStore.history.value
         val likedTracks = settingsStore.likedTracks.value
         val initialIds = (queue.map { it.videoId } + starter.videoId).toSet()
-        _uiState.update { it.copy(mixActiveIds = initialIds) }
+        _uiState.update { it.copy(mixActiveIds = initialIds, mixRefilling = false) }
         playerController.playTrack(starter, queue) { settingsStore.recordHistory(it) }
 
         val recentIds = history.take(30).mapTo(mutableSetOf()) { it.videoId }
@@ -338,7 +372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (a.isNotEmpty()) usedArtists.add(a)
         }
         _uiState.update { it.copy(mixUsedSeeds = seeds.toSet()) }
-        viewModelScope.launch {
+        mixJob = viewModelScope.launch {
             val related = InnerTubeClient.fetchMultiSeedMix(
                 seedVideoIds = seeds,
                 excludeIds = recentIds + starter.videoId,
@@ -346,6 +380,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hl = hl,
                 gl = gl,
             )
+            if (myGen != mixGeneration) return@launch
             if (related.isNotEmpty()) {
                 _uiState.update { it.copy(mixActiveIds = it.mixActiveIds + related.map { t -> t.videoId }) }
             }
@@ -355,9 +390,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refillMixIfNeeded(hl: String, gl: String, cookie: String?) {
         val state = _uiState.value
-        if (state.mixRefilling) return
+        if (state.mixRefilling || state.mixActiveIds.isEmpty()) return
+        val myGen = mixGeneration
         _uiState.update { it.copy(mixRefilling = true) }
-        viewModelScope.launch {
+        mixRefillJob = viewModelScope.launch {
             try {
                 val history = settingsStore.history.value
                 val likedTracks = settingsStore.likedTracks.value
@@ -387,13 +423,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         hl = hl,
                         gl = gl,
                     )
+                    if (myGen != mixGeneration) return@launch
                     if (extra.isNotEmpty()) {
                         _uiState.update { it.copy(mixActiveIds = it.mixActiveIds + extra.map { t -> t.videoId }) }
                         playerController.appendMixTracks(extra, recentIds = recentIds)
                     }
                 }
             } finally {
-                _uiState.update { it.copy(mixRefilling = false) }
+                if (myGen == mixGeneration) {
+                    _uiState.update { it.copy(mixRefilling = false) }
+                }
             }
         }
     }

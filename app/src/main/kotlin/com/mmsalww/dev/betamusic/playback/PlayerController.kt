@@ -52,13 +52,17 @@ class PlayerController(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var controller: MediaController? = null
+    private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+    @Volatile private var released: Boolean = false
     private var webView: WebView? = null
     private var usingWebFallback: Boolean = false
     private var usingUncutStream: Boolean = false
-    private var uncutFailedForId: String? = null
+    private val uncutFailedIds = mutableSetOf<String>()
     private var webHasSeenCurrentId: Boolean = false
     private var webPollGeneration: Long = 0L
     private var unexpectedVidStreak: Int = 0
+    private var staleWebVidPolls: Int = 0
+    private var pendingWantPlay: Boolean? = null
     private var sponsorSegments: List<SponsorSegment> = emptyList()
     private var sleepJob: Job? = null
     private var playJob: Job? = null
@@ -87,19 +91,30 @@ class PlayerController(context: Context) {
         }
         val token = SessionToken(appContext, ComponentName(appContext, MusicService::class.java))
         val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
         future.addListener(
             {
-                controller = runCatching { future.get() }.getOrNull()
+                val c = runCatching { future.get() }.getOrNull()
+                if (released) {
+                    c?.release()
+                    return@addListener
+                }
+                controller = c
                 controller?.addListener(
                     object : Player.Listener {
                         override fun onIsPlayingChanged(isPlaying: Boolean) {
-                            if (!usingWebFallback) {
+                            if (!usingWebFallback && playJob?.isActive != true) {
                                 _state.value = _state.value.copy(isPlaying = isPlaying)
                             }
                         }
 
                         override fun onPlaybackStateChanged(playbackState: Int) {
-                            if (!usingWebFallback) {
+                            if (!usingWebFallback && playJob?.isActive != true) {
+                                val c = controller
+                                val curId = _state.value.currentTrack?.videoId
+                                if (curId != null && c?.currentMediaItem?.mediaId != null && c.currentMediaItem?.mediaId != curId) {
+                                    return
+                                }
                                 _state.value = _state.value.copy(
                                     isBuffering = playbackState == Player.STATE_BUFFERING,
                                 )
@@ -117,14 +132,19 @@ class PlayerController(context: Context) {
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
-                            if (usingWebFallback) return
+                            if (usingWebFallback || playJob?.isActive == true) return
+                            val c = controller
+                            val curId = _state.value.currentTrack?.videoId
+                            if (curId != null && c?.currentMediaItem?.mediaId != null && c.currentMediaItem?.mediaId != curId) {
+                                return
+                            }
                             Log.e("BetterMusic", "ExoPlayer error: ${error.errorCodeName} ${error.message}", error)
                             val t = _state.value.currentTrack
                             if (t != null && usingUncutStream) {
                                 Log.w("BetterMusic", "Uncut stream failed for ${t.videoId}, falling back to YouTube stream")
                                 usingUncutStream = false
-                                uncutFailedForId = t.videoId
-                                playTrack(t, _state.value.queue.ifEmpty { listOf(t) })
+                                uncutFailedIds.add(t.videoId)
+                                playTrack(t, _state.value.queue.ifEmpty { listOf(t) }, startIndex = _state.value.queueIndex)
                             } else if (t != null) {
                                 playViaWebFallback(t)
                             } else {
@@ -148,9 +168,11 @@ class PlayerController(context: Context) {
                 if (active) {
                     if (usingWebFallback && webView != null) {
                         pollWebViewState()
-                    } else {
+                    } else if (playJob?.isActive != true) {
                         val c = controller
-                        if (c != null) {
+                        val curId = cur.currentTrack?.videoId
+                        val itemMatches = c?.currentMediaItem?.mediaId == null || curId == null || c.currentMediaItem?.mediaId == curId
+                        if (c != null && itemMatches) {
                             val pos = c.currentPosition.coerceAtLeast(0L)
                             val dur = c.duration.takeIf { it > 0L } ?: cur.durationMs
                             _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
@@ -260,6 +282,10 @@ class PlayerController(context: Context) {
         )
     }
 
+    fun refreshNotification() {
+        publishWebBridge()
+    }
+
     fun updateLikeState(liked: Boolean, onToggle: (Track) -> Unit) {
         currentIsLiked = liked
         onToggleLikeCallback = onToggle
@@ -270,6 +296,7 @@ class PlayerController(context: Context) {
         playJob?.cancel()
         webPollGeneration += 1L
         unexpectedVidStreak = 0
+        staleWebVidPolls = 0
         Log.d("BetterMusic", "Switching to authenticated WebView fallback for ${track.videoId}")
         usingWebFallback = true
         webHasSeenCurrentId = false
@@ -282,7 +309,9 @@ class PlayerController(context: Context) {
         publishWebBridge()
         val safeId = java.net.URLEncoder.encode(track.videoId, "UTF-8")
         val wv = ensureWebView()
-        wv.evaluateJavascript("window.__bm_allow_play = true; window.__bm_ended = false; var v=document.querySelector('video'); if(v) v.pause();", null)
+        val allowPlay = pendingWantPlay ?: true
+        pendingWantPlay = null
+        wv.evaluateJavascript("window.__bm_allow_play = $allowPlay; window.__bm_ended = false; if (window.__bm_play_timer) { clearInterval(window.__bm_play_timer); window.__bm_play_timer = null; } var v=document.querySelector('video'); if(v) v.pause();", null)
         wv.loadUrl("https://music.youtube.com/watch?v=$safeId")
     }
 
@@ -349,9 +378,15 @@ class PlayerController(context: Context) {
                 if (vid == current.videoId) {
                     webHasSeenCurrentId = true
                     unexpectedVidStreak = 0
+                    staleWebVidPolls = 0
                 } else if (!webHasSeenCurrentId) {
-                    // Still on the previous page while WebView navigates to the new track — ignore stale pos/dur.
-                    return@evaluateJavascript
+                    staleWebVidPolls += 1
+                    // Still navigating — ignore briefly, but don't freeze forever if YouTube redirected to a variant
+                    if (staleWebVidPolls < 12) {
+                        return@evaluateJavascript
+                    }
+                    staleWebVidPolls = 0
+                    webHasSeenCurrentId = true
                 } else {
                     // YouTube Music Web player auto-advanced to a new videoId
                     if (_state.value.queue.size > 1 && _state.value.queue.none { it.videoId == vid }) {
@@ -482,10 +517,21 @@ class PlayerController(context: Context) {
         publishWebBridge()
     }
 
-    fun playTrack(track: Track, queue: List<Track> = listOf(track), onStarted: ((Track) -> Unit)? = null) {
+    fun playTrack(
+        track: Track,
+        queue: List<Track> = listOf(track),
+        startIndex: Int? = null,
+        onStarted: ((Track) -> Unit)? = null,
+    ) {
         webPollGeneration += 1L
         unexpectedVidStreak = 0
-        val idx = queue.indexOfFirst { it.videoId == track.videoId }.takeIf { it >= 0 } ?: 0
+        staleWebVidPolls = 0
+        pendingWantPlay = null
+        val idx = if (startIndex != null && startIndex in queue.indices && queue[startIndex].videoId == track.videoId) {
+            startIndex
+        } else {
+            queue.indexOfFirst { it.videoId == track.videoId }.takeIf { it >= 0 } ?: 0
+        }
         _state.value = _state.value.copy(
             currentTrack = track,
             queue = queue,
@@ -497,6 +543,17 @@ class PlayerController(context: Context) {
             lyrics = emptyList(),
             errorMessage = null,
         )
+        // Immediately stop any active WebView fallback track so stale audio/events don't bleed into the new track
+        if (usingWebFallback || webView != null) {
+            usingWebFallback = false
+            webHasSeenCurrentId = false
+            webView?.evaluateJavascript(
+                "window.__bm_allow_play=false;window.__bm_ended=false;if(window.__bm_play_timer){clearInterval(window.__bm_play_timer);window.__bm_play_timer=null;}var v=document.querySelector('video');if(v)v.pause();",
+                null,
+            )
+        }
+        // Immediately update media notification / lock screen metadata on track skip
+        publishWebBridge()
         playJob?.cancel()
         lyricsJob?.cancel()
         sponsorJob?.cancel()
@@ -509,7 +566,7 @@ class PlayerController(context: Context) {
         }
 
         playJob = scope.launch {
-            val uncutUrl = if (uncutEnabled && uncutFailedForId != track.videoId) {
+            val uncutUrl = if (uncutEnabled && track.videoId !in uncutFailedIds) {
                 UncutClient.findUrl(appContext, track.artist, track.title)
             } else {
                 null
@@ -549,7 +606,9 @@ class PlayerController(context: Context) {
                         .build()
                     c.setMediaItem(item)
                     c.prepare()
-                    c.play()
+                    val shouldPlay = pendingWantPlay ?: true
+                    pendingWantPlay = null
+                    if (shouldPlay) c.play() else c.pause()
                     return@launch
                 }
             }
@@ -562,7 +621,10 @@ class PlayerController(context: Context) {
 
     fun togglePlayPause() {
         val curTrack = _state.value.currentTrack
-        if (playJob?.isActive == true) return
+        if (playJob?.isActive == true) {
+            pendingWantPlay = !(pendingWantPlay ?: true)
+            return
+        }
         if (curTrack != null && !usingWebFallback && (controller == null || controller?.mediaItemCount == 0)) {
             playTrack(curTrack, _state.value.queue.ifEmpty { listOf(curTrack) })
             return
@@ -606,7 +668,7 @@ class PlayerController(context: Context) {
         val s = _state.value
         if (s.queue.size <= 1) return
         val nextIdx = (s.queueIndex + 1) % s.queue.size
-        playTrack(s.queue[nextIdx], s.queue)
+        playTrack(s.queue[nextIdx], s.queue, startIndex = nextIdx)
     }
 
     fun appendMixTracks(extraTracks: List<Track>, recentIds: Set<String> = emptySet()) {
@@ -625,12 +687,13 @@ class PlayerController(context: Context) {
     fun skipPrevious() {
         val s = _state.value
         if (s.queue.isEmpty()) return
-        if (s.positionMs > 4000L || s.queue.size == 1) {
+        val curPos = if (!usingWebFallback) (controller?.currentPosition ?: s.positionMs) else s.positionMs
+        if (curPos > 4000L || s.queue.size == 1) {
             seekTo(0L)
             return
         }
         val prevIdx = if (s.queueIndex - 1 < 0) s.queue.lastIndex else s.queueIndex - 1
-        playTrack(s.queue[prevIdx], s.queue)
+        playTrack(s.queue[prevIdx], s.queue, startIndex = prevIdx)
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -646,13 +709,32 @@ class PlayerController(context: Context) {
             }
             if (usingWebFallback) {
                 webView?.evaluateJavascript("document.querySelector('video')?.pause();", null)
+                _state.value = _state.value.copy(isPlaying = false)
+                publishWebBridge()
             } else {
                 controller?.pause()
             }
         }
     }
 
+    fun onSignOut() {
+        webPollGeneration += 1L
+        unexpectedVidStreak = 0
+        staleWebVidPolls = 0
+        usingWebFallback = false
+        webHasSeenCurrentId = false
+        webView?.evaluateJavascript(
+            "window.__bm_allow_play=false;if(window.__bm_play_timer){clearInterval(window.__bm_play_timer);window.__bm_play_timer=null;}var v=document.querySelector('video');if(v)v.pause();",
+            null,
+        )
+        webView?.stopLoading()
+        webView?.destroy()
+        webView = null
+        publishWebBridge()
+    }
+
     fun release() {
+        released = true
         webPollGeneration += 1L
         unexpectedVidStreak = 0
         WebMediaBridge.clearCallbacks()
@@ -663,6 +745,8 @@ class PlayerController(context: Context) {
         scope.cancel()
         webView?.destroy()
         webView = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
         controller?.release()
         controller = null
     }

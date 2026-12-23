@@ -20,6 +20,7 @@ object SecretBox {
     private const val IV_LEN = 12
     private const val TAG_BITS = 128
 
+    @Synchronized
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey

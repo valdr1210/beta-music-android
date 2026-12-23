@@ -143,26 +143,38 @@ class MusicService : MediaSessionService() {
         updateLikeButton(liked = false)
 
         val mainHandler = android.os.Handler(Looper.getMainLooper())
-        WebMediaBridge.onStateUpdated = { snap ->
-            mainHandler.post {
-                val s = mediaSession ?: return@post
-                if (snap.active && snap.track != null) {
-                    if (s.player !== bridge) {
-                        s.player = bridge
-                    }
-                    bridge.updateSnapshot(snap)
-                } else {
-                    exoPlayer?.let { p ->
-                        if (s.player !== p) {
-                            s.player = p
+        val applySnapshot: (WebMediaSnapshot) -> Unit = { snap ->
+            val run = {
+                val s = mediaSession
+                if (s != null) {
+                    var playerSwapped = false
+                    if (snap.active && snap.track != null) {
+                        bridge.updateSnapshot(snap)
+                        if (s.player !== bridge) {
+                            s.player = bridge
+                            playerSwapped = true
+                        }
+                    } else {
+                        exoPlayer?.let { p ->
+                            if (s.player !== p) {
+                                s.player = p
+                                playerSwapped = true
+                            }
                         }
                     }
-                }
-                if (snap.isLiked != lastLiked) {
-                    lastLiked = snap.isLiked
-                    updateLikeButton(snap.isLiked)
+                    if (snap.isLiked != lastLiked || playerSwapped) {
+                        lastLiked = snap.isLiked
+                        updateLikeButton(snap.isLiked)
+                    }
                 }
             }
+            if (Looper.myLooper() == Looper.getMainLooper()) run() else mainHandler.post(run)
+        }
+        WebMediaBridge.onStateUpdated = applySnapshot
+        // Replay any snapshot published before MusicService finished onCreate()
+        val initialSnap = WebMediaBridge.currentSnapshot
+        if (initialSnap.active && initialSnap.track != null) {
+            applySnapshot(initialSnap)
         }
     }
 
@@ -193,10 +205,32 @@ class MusicService : MediaSessionService() {
 @OptIn(UnstableApi::class)
 private class WebBridgePlayer(looper: Looper) : SimpleBasePlayer(looper) {
     private var snapshot: WebMediaSnapshot = WebMediaSnapshot()
+    private var lastInvalidatedAtMs: Long = 0L
 
     fun updateSnapshot(newSnapshot: WebMediaSnapshot) {
+        val prev = snapshot
         snapshot = newSnapshot
-        invalidateState()
+        val now = android.os.SystemClock.elapsedRealtime()
+        val meaningfulChange =
+            prev.active != newSnapshot.active ||
+                prev.track?.videoId != newSnapshot.track?.videoId ||
+                prev.track?.title != newSnapshot.track?.title ||
+                prev.track?.artist != newSnapshot.track?.artist ||
+                prev.track?.artworkUrl != newSnapshot.track?.artworkUrl ||
+                prev.isPlaying != newSnapshot.isPlaying ||
+                prev.isBuffering != newSnapshot.isBuffering ||
+                prev.durationMs != newSnapshot.durationMs ||
+                prev.isLiked != newSnapshot.isLiked
+        val expectedPos = if (prev.isPlaying) {
+            prev.positionMs + (now - lastInvalidatedAtMs).coerceAtLeast(0L)
+        } else {
+            prev.positionMs
+        }
+        val posDrifted = kotlin.math.abs(newSnapshot.positionMs - expectedPos) > 1500L
+        if (meaningfulChange || posDrifted || lastInvalidatedAtMs == 0L) {
+            lastInvalidatedAtMs = now
+            invalidateState()
+        }
     }
 
     override fun getState(): State {
@@ -216,9 +250,15 @@ private class WebBridgePlayer(looper: Looper) : SimpleBasePlayer(looper) {
             )
             .build()
 
+        val wantPlay = snap.isPlaying || (track != null && snap.isBuffering)
+        val posSupplier = PositionSupplier.getExtrapolating(
+            snap.positionMs.coerceAtLeast(0L),
+            if (snap.isPlaying) 1f else 0f,
+        )
+
         val builder = State.Builder()
             .setAvailableCommands(commands)
-            .setPlayWhenReady(snap.isPlaying, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlayWhenReady(wantPlay, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(
                 when {
                     track == null -> Player.STATE_IDLE
@@ -226,7 +266,7 @@ private class WebBridgePlayer(looper: Looper) : SimpleBasePlayer(looper) {
                     else -> Player.STATE_READY
                 },
             )
-            .setContentPositionMs(snap.positionMs.coerceAtLeast(0L))
+            .setContentPositionMs(posSupplier)
 
         if (track != null) {
             val metadata = MediaMetadata.Builder()
@@ -254,7 +294,8 @@ private class WebBridgePlayer(looper: Looper) : SimpleBasePlayer(looper) {
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady != snapshot.isPlaying) {
+        val effectiveWantPlay = snapshot.isPlaying || (snapshot.track != null && snapshot.isBuffering)
+        if (playWhenReady != effectiveWantPlay) {
             WebMediaBridge.onPlayPause?.invoke()
         }
         return Futures.immediateVoidFuture()

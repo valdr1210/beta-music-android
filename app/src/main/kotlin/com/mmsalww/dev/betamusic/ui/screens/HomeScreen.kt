@@ -425,8 +425,8 @@ fun HomeScreen(
             }
         }
 
-        visibleShelves.forEach { shelf ->
-            item(key = "hdr_${shelf.title}", contentType = "shelf_header") {
+        visibleShelves.forEachIndexed { shelfIdx, shelf ->
+            item(key = "hdr_${shelfIdx}_${shelf.title}", contentType = "shelf_header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -447,7 +447,7 @@ fun HomeScreen(
             }
             items(
                 items = shelf.items.take(4),
-                key = { "${shelf.title}_${it.videoId}" },
+                key = { "${shelfIdx}_${shelf.title}_${it.videoId}" },
                 contentType = { "track" },
             ) { track ->
                 Box(modifier = Modifier.padding(horizontal = 8.dp)) {
