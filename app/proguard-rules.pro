@@ -23,6 +23,8 @@
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
+    public static int w(...);
+    public static int e(...);
 }
 
 # Keep Media3 / WebView JS interfaces if any

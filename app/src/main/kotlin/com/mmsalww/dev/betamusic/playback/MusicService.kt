@@ -109,8 +109,7 @@ class MusicService : MediaSessionService() {
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo,
                 ): MediaSession.ConnectionResult {
-                    val isTrusted = controller.packageName == packageName ||
-                        controller.packageName == "com.android.systemui" ||
+                    val isTrusted = controller.uid == android.os.Process.myUid() ||
                         session.isMediaNotificationController(controller)
                     val cmds = if (isTrusted) {
                         MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS

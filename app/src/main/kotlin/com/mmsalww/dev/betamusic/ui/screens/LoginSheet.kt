@@ -78,12 +78,13 @@ fun LoginDialog(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    if (readyCookie != null) {
+                    val cookie = readyCookie
+                    if (cookie != null) {
                         FilledTonalButton(
                             onClick = {
                                 if (!didFinishSignIn) {
                                     didFinishSignIn = true
-                                    onSignedIn(readyCookie!!)
+                                    onSignedIn(cookie)
                                 }
                             },
                             modifier = Modifier.padding(end = 8.dp),

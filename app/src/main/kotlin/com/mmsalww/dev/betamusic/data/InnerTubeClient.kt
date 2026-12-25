@@ -644,7 +644,7 @@ object InnerTubeClient {
                         .firstOrNull { it["url"]?.jsonPrimitive?.contentOrNull != null }
                         ?.get("url")?.jsonPrimitive?.contentOrNull
 
-                if (!foundUrl.isNullOrBlank()) {
+                if (!foundUrl.isNullOrBlank() && foundUrl.startsWith("https://", ignoreCase = true)) {
                     Log.d("BetterMusic", "player ${c.clientName} OK for $videoId")
                     return@withContext foundUrl
                 }

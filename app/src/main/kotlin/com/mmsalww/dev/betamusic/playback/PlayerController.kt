@@ -68,7 +68,7 @@ class PlayerController(context: Context) {
     private var playJob: Job? = null
     private var lyricsJob: Job? = null
     private var sponsorJob: Job? = null
-    private var sponsorEnabled: Boolean = true
+    private var sponsorEnabled: Boolean = false
     private var sponsorCategories: Set<String> = setOf("sponsor", "selfpromo", "interaction")
     private var lyricsEnabled: Boolean = true
     private var lyricsProvider: String = "auto"
@@ -566,6 +566,18 @@ class PlayerController(context: Context) {
         }
 
         playJob = scope.launch {
+            // [DISABLED] Direct playback of removed betabd: tracks:
+            // val isBetaBdDirect = track.videoId.startsWith("betabd:")
+            // val uncutUrl = when {
+            //     isBetaBdDirect -> UncutClient.getUrlById(appContext, track.videoId.removePrefix("betabd:"))
+            //     uncutEnabled && track.videoId !in uncutFailedIds -> UncutClient.findUrl(appContext, track.artist, track.title)
+            //     else -> null
+            // }
+            // val streamUrl = if (isBetaBdDirect) {
+            //     uncutUrl
+            // } else {
+            //     uncutUrl ?: InnerTubeClient.resolveAudioStreamUrl(track.videoId, cookie = authCookie)
+            // }
             val uncutUrl = if (uncutEnabled && track.videoId !in uncutFailedIds) {
                 UncutClient.findUrl(appContext, track.artist, track.title)
             } else {

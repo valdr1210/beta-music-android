@@ -82,7 +82,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val app = getApplication<Application>()
                     val localVer = app.packageManager
                         .getPackageInfo(app.packageName, 0)
-                        .versionName ?: "1.3.2"
+                        .versionName ?: "1.4.0"
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/valdr1210/beta-music-android/releases/latest")
                         .header("Accept", "application/vnd.github+json")
@@ -90,7 +90,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .build()
                     com.mmsalww.dev.betamusic.data.HttpClient.client.newCall(req).execute().use { res ->
                         if (!res.isSuccessful) return@use null
-                        val body = res.body?.string() ?: return@use null
+                        val bodyStream = res.body?.byteStream() ?: return@use null
+                        val buf = ByteArray(4096)
+                        val out = java.io.ByteArrayOutputStream()
+                        var total = 0
+                        while (true) {
+                            val n = bodyStream.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > 65_536) return@use null
+                            out.write(buf, 0, n)
+                        }
+                        val body = out.toString(Charsets.UTF_8.name())
                         val remoteTag = Json.parseToJsonElement(body)
                             .jsonObject["tag_name"]?.jsonPrimitive?.contentOrNull
                             ?: return@use null
@@ -219,6 +230,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searchJob = viewModelScope.launch {
             _uiState.update { it.copy(searchLoading = true) }
             val results = InnerTubeClient.searchAll(query, hl = hl, gl = gl, cookie = cookie)
+            // [DISABLED] Removed tracks restoration in search results:
+            // val merged = if (settingsStore.settings.value.uncutEnabled) {
+            //     val restored = com.mmsalww.dev.betamusic.data.UncutClient.searchRemoved(getApplication(), query)
+            //     if (restored.isNotEmpty()) {
+            //         val existingIds = results.tracks.mapTo(HashSet()) { it.videoId }
+            //         results.copy(tracks = restored.filter { it.videoId !in existingIds } + results.tracks)
+            //     } else {
+            //         results
+            //     }
+            // } else {
+            //     results
+            // }
+            // _uiState.update { it.copy(searchResults = merged, searchLoading = false) }
             _uiState.update { it.copy(searchResults = results, searchLoading = false) }
         }
     }

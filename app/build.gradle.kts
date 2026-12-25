@@ -20,17 +20,17 @@ android {
     applicationId = "com.mmsalww.dev.betamusic"
     minSdk = 26
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.3.3"
+    versionCode = 10
+    versionName = "1.4.0"
   }
 
   signingConfigs {
     if (keystorePropsFile.exists()) {
       create("release") {
-        storeFile = file(keystoreProps.getProperty("storeFile"))
-        storePassword = keystoreProps.getProperty("storePassword")
-        keyAlias = keystoreProps.getProperty("keyAlias")
-        keyPassword = keystoreProps.getProperty("keyPassword")
+        storeFile = file(requireNotNull(keystoreProps.getProperty("storeFile")) { "Missing storeFile in keystore.properties" })
+        storePassword = requireNotNull(keystoreProps.getProperty("storePassword")) { "Missing storePassword in keystore.properties" }
+        keyAlias = requireNotNull(keystoreProps.getProperty("keyAlias")) { "Missing keyAlias in keystore.properties" }
+        keyPassword = requireNotNull(keystoreProps.getProperty("keyPassword")) { "Missing keyPassword in keystore.properties" }
       }
     }
   }

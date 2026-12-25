@@ -89,7 +89,7 @@ data class AppSettings(
     val darkMode: Boolean = true,
     val dynamicColor: Boolean = false,
     val language: String = com.mmsalww.dev.betamusic.ui.i18n.AppLanguage.systemDefault().code,
-    val sponsorBlockEnabled: Boolean = true,
+    val sponsorBlockEnabled: Boolean = false,
     val sponsorCategories: Set<String> = setOf("sponsor", "selfpromo", "interaction"),
     val syncedLyricsEnabled: Boolean = true,
     val lyricsProvider: String = "auto",

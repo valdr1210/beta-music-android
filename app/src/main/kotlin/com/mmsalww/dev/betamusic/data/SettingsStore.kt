@@ -117,7 +117,7 @@ class SettingsStore(context: Context) {
         dynamicColor = prefs.getBoolean("dynamic_color", false),
         language = prefs.getString("language", null)
             ?: com.mmsalww.dev.betamusic.ui.i18n.AppLanguage.systemDefault().code,
-        sponsorBlockEnabled = prefs.getBoolean("sponsor_block", true),
+        sponsorBlockEnabled = prefs.getBoolean("sponsor_block", false),
         sponsorCategories = prefs.getStringSet(
             "sponsor_categories",
             setOf("sponsor", "selfpromo", "interaction"),
