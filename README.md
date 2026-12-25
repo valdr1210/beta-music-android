@@ -29,3 +29,9 @@ Package ID: `com.mmsalww.dev.bettermusic` (min SDK 26, target SDK 36).
 ## Disclaimer
 
 This is an unofficial, independent client and is not affiliated with, endorsed by, or connected to Google or YouTube.
+
+---
+
+<div align="center">
+  <img src="https://plaan.ai/wp-content/uploads/2026/12/7587684864.jpg" alt="Gemini" width="100%">
+</div>
