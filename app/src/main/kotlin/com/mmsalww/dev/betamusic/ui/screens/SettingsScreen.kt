@@ -367,6 +367,25 @@ fun SettingsScreen(
                             checked = settings.uncutEnabled,
                             onToggle = { onUpdate { it.copy(uncutEnabled = !it.uncutEnabled) } },
                         )
+                        val uncutCtx = androidx.compose.ui.platform.LocalContext.current
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                runCatching {
+                                    uncutCtx.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://valdr1210.github.io/beta-bd/"),
+                                        ),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = strings.uncutReportCensored,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
                 }
             }
