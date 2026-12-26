@@ -1,5 +1,11 @@
 package com.mmsalww.dev.betamusic.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -32,17 +38,28 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.ClearAll
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +81,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,10 +108,16 @@ fun NowPlayingSheet(
     onToggleLike: (Track) -> Unit,
     onSetSleepTimer: (Int?) -> Unit,
     onArtistClick: (String) -> Unit = {},
+    onPlayNext: () -> Unit = {},
+    onAddToQueue: () -> Unit = {},
+    onClearQueue: () -> Unit = {},
+    onStartMix: () -> Unit = {},
 ) {
     val track = playback.currentTrack ?: return
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showLyrics by remember { mutableStateOf(false) }
+    var showTrackMenu by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -163,15 +188,203 @@ fun NowPlayingSheet(
                         )
                     }
                 }
-                if (showLyrics) {
-                    IconButton(
-                        onClick = { onToggleLike(track) },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) {
+                    if (showLyrics) {
+                        IconButton(onClick = { onToggleLike(track) }) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = strings.like,
+                                tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    IconButton(onClick = { showTrackMenu = true }) {
                         Icon(
-                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = strings.like,
-                            tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Menu",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (showTrackMenu) {
+                val isRu = strings.cancel.equals("Отмена", ignoreCase = true)
+                val trackUrl = "https://music.youtube.com/watch?v=${track.videoId}"
+                val cleanArtist = cleanArtistText(track.artist)
+                val durationLabel = if (playback.durationMs > 0L) formatTimeMs(playback.durationMs) else ""
+                val subtitleLine = listOf(cleanArtist, durationLabel).filter { it.isNotBlank() }.joinToString(" • ")
+
+                ModalBottomSheet(
+                    onDismissRequest = { showTrackMenu = false },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    dragHandle = null,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    ) {
+                        // Header: title, subtitle, like, close
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (subtitleLine.isNotBlank()) {
+                                    Text(
+                                        text = subtitleLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { onToggleLike(track) }) {
+                                Icon(
+                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                    contentDescription = strings.like,
+                                    tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { showTrackMenu = false }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = strings.close,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        Spacer(Modifier.height(14.dp))
+
+                        // 3 quick action tiles
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            TrackMenuTile(
+                                icon = Icons.Rounded.PlaylistPlay,
+                                label = if (isRu) "Включить следующим" else "Play next",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onPlayNext()
+                                    showTrackMenu = false
+                                    Toast.makeText(
+                                        context,
+                                        if (isRu) "Добавлено следующим" else "Playing next",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                            )
+                            TrackMenuTile(
+                                icon = Icons.Rounded.ContentCopy,
+                                label = if (isRu) "Копировать ссылку" else "Copy link",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText(track.title, trackUrl))
+                                    showTrackMenu = false
+                                    Toast.makeText(
+                                        context,
+                                        if (isRu) "Ссылка скопирована" else "Link copied",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                            )
+                            TrackMenuTile(
+                                icon = Icons.Rounded.Share,
+                                label = if (isRu) "Поделиться" else "Share",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    showTrackMenu = false
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, track.title)
+                                        putExtra(Intent.EXTRA_TEXT, "${track.title} — $cleanArtist\n$trackUrl")
+                                    }
+                                    context.startActivity(
+                                        Intent.createChooser(
+                                            shareIntent,
+                                            if (isRu) "Поделиться" else "Share",
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        TrackMenuRow(
+                            icon = Icons.Rounded.Radio,
+                            label = if (isRu) "Включить микс" else "Start mix",
+                            onClick = {
+                                showTrackMenu = false
+                                onStartMix()
+                            },
+                        )
+                        TrackMenuRow(
+                            icon = Icons.Rounded.QueueMusic,
+                            label = if (isRu) "Добавить в очередь" else "Add to queue",
+                            onClick = {
+                                onAddToQueue()
+                                showTrackMenu = false
+                                Toast.makeText(
+                                    context,
+                                    if (isRu) "Добавлено в очередь" else "Added to queue",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                        )
+                        if (cleanArtist.isNotBlank()) {
+                            TrackMenuRow(
+                                icon = Icons.Rounded.Person,
+                                label = if (isRu) "Перейти на страницу исполнителя" else "Go to artist",
+                                onClick = {
+                                    showTrackMenu = false
+                                    onArtistClick(cleanArtist)
+                                },
+                            )
+                        }
+                        TrackMenuRow(
+                            icon = Icons.Rounded.OpenInNew,
+                            label = if (isRu) "Открыть в YouTube Music" else "Open in YouTube Music",
+                            onClick = {
+                                showTrackMenu = false
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trackUrl)))
+                                }
+                            },
+                        )
+                        TrackMenuRow(
+                            icon = Icons.Rounded.ClearAll,
+                            label = if (isRu) "Очистить очередь" else "Clear queue",
+                            onClick = {
+                                onClearQueue()
+                                showTrackMenu = false
+                                Toast.makeText(
+                                    context,
+                                    if (isRu) "Очередь очищена" else "Queue cleared",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
                         )
                     }
                 }
@@ -546,5 +759,76 @@ fun NowPlayingSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TrackMenuTile(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier,
+    ) {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun TrackMenuRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

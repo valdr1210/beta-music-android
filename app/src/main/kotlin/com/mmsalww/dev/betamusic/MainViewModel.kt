@@ -15,6 +15,7 @@ import com.mmsalww.dev.betamusic.data.Track
 import com.mmsalww.dev.betamusic.playback.PlayerController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +49,7 @@ data class AppUiState(
     val albumPage: AlbumPage? = null,
     val albumLoading: Boolean = false,
     val artistPickerChoices: List<String> = emptyList(),
+    val artistPickerArtists: Map<String, ArtistResult> = emptyMap(),
     val mixActiveIds: Set<String> = emptySet(),
     val mixUsedSeeds: Set<String> = emptySet(),
     val mixRefilling: Boolean = false,
@@ -68,6 +70,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var mixGeneration: Long = 0L
     private var searchJob: Job? = null
     private var artistJob: Job? = null
+    private var artistPickerJob: Job? = null
     private var artistByNameJob: Job? = null
     private var albumJob: Job? = null
     private var authJob: Job? = null
@@ -180,7 +183,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearArtistPicker() {
-        _uiState.update { it.copy(artistPickerChoices = emptyList()) }
+        artistPickerJob?.cancel()
+        _uiState.update {
+            it.copy(
+                artistPickerChoices = emptyList(),
+                artistPickerArtists = emptyMap(),
+            )
+        }
     }
 
     fun markLastTrackRestored() {
@@ -306,7 +315,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .filter { it.isNotEmpty() }
             .distinct()
         if (split.size > 1) {
-            _uiState.update { it.copy(artistPickerChoices = split) }
+            artistPickerJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    artistPickerChoices = split,
+                    artistPickerArtists = emptyMap(),
+                )
+            }
+            artistPickerJob = viewModelScope.launch {
+                split.forEach { name ->
+                    async {
+                        val found = runCatching {
+                            val res = InnerTubeClient.searchAll(name, hl = hl, gl = gl, cookie = cookie)
+                            res.artists.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                                ?: res.artists.firstOrNull()
+                        }.getOrNull()
+                        if (found != null) {
+                            _uiState.update { cur ->
+                                if (cur.artistPickerChoices != split) cur
+                                else cur.copy(artistPickerArtists = cur.artistPickerArtists + (name to found))
+                            }
+                        }
+                    }
+                }
+            }
             return
         }
         val targetName = split.firstOrNull() ?: rawName.trim()

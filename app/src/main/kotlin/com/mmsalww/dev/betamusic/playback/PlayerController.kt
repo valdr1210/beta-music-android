@@ -696,6 +696,29 @@ class PlayerController(context: Context) {
         _state.value = s.copy(queue = updated)
     }
 
+    fun playNextInQueue(track: Track) {
+        val s = _state.value
+        val updated = s.queue.toMutableList()
+        val insertAt = (s.queueIndex + 1).coerceAtMost(updated.size)
+        updated.add(insertAt, track)
+        _state.value = s.copy(queue = updated)
+    }
+
+    fun addToQueue(track: Track) {
+        val s = _state.value
+        _state.value = s.copy(queue = s.queue + track)
+    }
+
+    fun clearQueue() {
+        val s = _state.value
+        val current = s.currentTrack
+        _state.value = if (current != null) {
+            s.copy(queue = listOf(current), queueIndex = 0)
+        } else {
+            s.copy(queue = emptyList(), queueIndex = 0)
+        }
+    }
+
     fun skipPrevious() {
         val s = _state.value
         if (s.queue.isEmpty()) return
