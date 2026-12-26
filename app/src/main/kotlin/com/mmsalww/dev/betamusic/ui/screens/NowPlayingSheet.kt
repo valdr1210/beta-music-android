@@ -118,6 +118,9 @@ fun NowPlayingSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showLyrics by remember { mutableStateOf(false) }
     var showTrackMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(track.videoId) {
+        showTrackMenu = false
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -158,10 +161,10 @@ fun NowPlayingSheet(
                     },
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .widthIn(min = 148.dp),
+                        .widthIn(min = 118.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = if (showLyrics) 14.dp else 22.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -213,7 +216,7 @@ fun NowPlayingSheet(
 
             if (showTrackMenu) {
                 val isRu = strings.cancel.equals("Отмена", ignoreCase = true)
-                val trackUrl = "https://music.youtube.com/watch?v=${track.videoId}"
+                val trackUrl = "https://music.youtube.com/watch?v=${Uri.encode(track.videoId)}"
                 val cleanArtist = cleanArtistText(track.artist)
                 val durationLabel = if (playback.durationMs > 0L) formatTimeMs(playback.durationMs) else ""
                 val subtitleLine = listOf(cleanArtist, durationLabel).filter { it.isNotBlank() }.joinToString(" • ")
@@ -299,8 +302,8 @@ fun NowPlayingSheet(
                                 label = if (isRu) "Копировать ссылку" else "Copy link",
                                 modifier = Modifier.weight(1f),
                                 onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText(track.title, trackUrl))
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText(track.title, trackUrl))
                                     showTrackMenu = false
                                     Toast.makeText(
                                         context,
@@ -320,12 +323,14 @@ fun NowPlayingSheet(
                                         putExtra(Intent.EXTRA_SUBJECT, track.title)
                                         putExtra(Intent.EXTRA_TEXT, "${track.title} — $cleanArtist\n$trackUrl")
                                     }
-                                    context.startActivity(
-                                        Intent.createChooser(
-                                            shareIntent,
-                                            if (isRu) "Поделиться" else "Share",
-                                        ),
-                                    )
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent.createChooser(
+                                                shareIntent,
+                                                if (isRu) "Поделиться" else "Share",
+                                            ),
+                                        )
+                                    }
                                 },
                             )
                         }

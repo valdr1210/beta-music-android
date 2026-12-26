@@ -699,13 +699,15 @@ class PlayerController(context: Context) {
     fun playNextInQueue(track: Track) {
         val s = _state.value
         val updated = s.queue.toMutableList()
-        val insertAt = (s.queueIndex + 1).coerceAtMost(updated.size)
+        val insertAt = (s.queueIndex + 1).coerceAtLeast(0).coerceAtMost(updated.size)
+        if (insertAt < updated.size && updated[insertAt].videoId == track.videoId) return
         updated.add(insertAt, track)
         _state.value = s.copy(queue = updated)
     }
 
     fun addToQueue(track: Track) {
         val s = _state.value
+        if (s.queue.lastOrNull()?.videoId == track.videoId) return
         _state.value = s.copy(queue = s.queue + track)
     }
 
@@ -715,7 +717,7 @@ class PlayerController(context: Context) {
         _state.value = if (current != null) {
             s.copy(queue = listOf(current), queueIndex = 0)
         } else {
-            s.copy(queue = emptyList(), queueIndex = 0)
+            s.copy(queue = emptyList(), queueIndex = -1)
         }
     }
 

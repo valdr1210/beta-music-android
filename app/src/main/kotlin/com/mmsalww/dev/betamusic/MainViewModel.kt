@@ -85,7 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val app = getApplication<Application>()
                     val localVer = app.packageManager
                         .getPackageInfo(app.packageName, 0)
-                        .versionName ?: "1.4.2"
+                        .versionName ?: "1.5.1"
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/valdr1210/beta-music-android/releases/latest")
                         .header("Accept", "application/vnd.github+json")

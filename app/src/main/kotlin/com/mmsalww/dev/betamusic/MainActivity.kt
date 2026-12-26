@@ -507,6 +507,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                 onToggleLike = { viewModel.toggleLikeSafe(it) },
                 onArtistClick = { name, track -> viewModel.openArtistByName(name, track, hl = hl, gl = gl, cookie = authCookie) },
                 onStartMix = { track -> viewModel.startMix(track, listOf(track), hl = hl, gl = gl, cookie = authCookie) },
+                onClearQueue = { viewModel.resetMix() },
             )
         }
 
@@ -541,6 +542,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .weight(1f, fill = false)
                                 .verticalScroll(rememberScrollState()),
                         ) {
                             ui.artistPickerChoices.forEach { artistName ->
@@ -653,6 +655,7 @@ private fun NowPlayingSheetHost(
     onToggleLike: (Track) -> Unit,
     onArtistClick: (String, Track?) -> Unit,
     onStartMix: (Track) -> Unit,
+    onClearQueue: () -> Unit,
 ) {
     val playback by playerController.state.collectAsStateWithLifecycle()
     val current = playback.currentTrack ?: return
@@ -670,7 +673,10 @@ private fun NowPlayingSheetHost(
         onArtistClick = { name -> onArtistClick(name, current) },
         onPlayNext = { playerController.playNextInQueue(current) },
         onAddToQueue = { playerController.addToQueue(current) },
-        onClearQueue = { playerController.clearQueue() },
+        onClearQueue = {
+            onClearQueue()
+            playerController.clearQueue()
+        },
         onStartMix = { onStartMix(current) },
     )
 }
