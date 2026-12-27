@@ -450,21 +450,28 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
+                            val downloadingPct = ui.updateProgress
+                            val canInApp = !ui.updateApkUrl.isNullOrBlank() && !ui.updateError
                             Button(
+                                enabled = downloadingPct == null,
                                 onClick = {
-                                    runCatching {
-                                        val intent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse("https://github.com/valdr1210/beta-music-android/releases/latest"),
-                                        )
-                                        ctx.startActivity(intent)
+                                    if (canInApp) {
+                                        viewModel.startInAppUpdate()
+                                    } else {
+                                        runCatching {
+                                            val intent = Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("https://github.com/valdr1210/beta-music-android/releases/latest"),
+                                            )
+                                            ctx.startActivity(intent)
+                                        }
                                     }
                                 },
                                 shape = RoundedCornerShape(999.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             ) {
                                 Text(
-                                    text = strings.download,
+                                    text = if (downloadingPct != null) "$downloadingPct%" else strings.download,
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     softWrap = false,

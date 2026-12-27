@@ -55,6 +55,10 @@ data class AppUiState(
     val mixRefilling: Boolean = false,
     val didRestoreLastTrack: Boolean = false,
     val updateTag: String? = null,
+    val updateApkUrl: String? = null,
+    val updateApkSha256: String? = null,
+    val updateProgress: Int? = null,
+    val updateError: Boolean = false,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -75,17 +79,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var albumJob: Job? = null
     private var authJob: Job? = null
     private var updateChecked = false
+    private var updateDownloadJob: Job? = null
 
     fun checkForUpdate() {
         if (updateChecked) return
         updateChecked = true
         viewModelScope.launch {
-            val tag = withContext(Dispatchers.IO) {
+            val info = withContext(Dispatchers.IO) {
                 runCatching {
                     val app = getApplication<Application>()
                     val localVer = app.packageManager
                         .getPackageInfo(app.packageName, 0)
-                        .versionName ?: "1.5.1"
+                        .versionName ?: "1.6.0"
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/valdr1210/beta-music-android/releases/latest")
                         .header("Accept", "application/vnd.github+json")
@@ -101,25 +106,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             val n = bodyStream.read(buf)
                             if (n <= 0) break
                             total += n
-                            if (total > 65_536) return@use null
+                            if (total > 128_000) return@use null
                             out.write(buf, 0, n)
                         }
                         val body = out.toString(Charsets.UTF_8.name())
-                        val remoteTag = Json.parseToJsonElement(body)
-                            .jsonObject["tag_name"]?.jsonPrimitive?.contentOrNull
+                        val root = Json.parseToJsonElement(body).jsonObject
+                        val remoteTag = root["tag_name"]?.jsonPrimitive?.contentOrNull
                             ?: return@use null
-                        if (isNewerSemver(remoteTag, localVer)) remoteTag else null
+                        if (!isNewerSemver(remoteTag, localVer)) return@use null
+                        val assets = root["assets"] as? kotlinx.serialization.json.JsonArray
+                        val apkAsset = assets?.firstOrNull { elem ->
+                            val obj = elem as? kotlinx.serialization.json.JsonObject ?: return@firstOrNull false
+                            val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            name.endsWith(".apk", ignoreCase = true)
+                        } as? kotlinx.serialization.json.JsonObject
+                        val apkUrl = apkAsset?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+                        val digest = apkAsset?.get("digest")?.jsonPrimitive?.contentOrNull
+                        Triple(remoteTag, apkUrl, digest)
                     }
                 }.getOrNull()
             }
-            if (tag != null) {
-                _uiState.update { it.copy(updateTag = tag) }
+            if (info != null) {
+                _uiState.update {
+                    it.copy(
+                        updateTag = info.first,
+                        updateApkUrl = info.second,
+                        updateApkSha256 = info.third,
+                        updateProgress = null,
+                        updateError = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun startInAppUpdate() {
+        val state = _uiState.value
+        val apkUrl = state.updateApkUrl ?: return
+        if (state.updateProgress != null) return
+        updateDownloadJob?.cancel()
+        _uiState.update { it.copy(updateProgress = 0, updateError = false) }
+        updateDownloadJob = viewModelScope.launch {
+            val result = com.mmsalww.dev.betamusic.data.UpdateInstaller.downloadAndInstall(
+                context = getApplication(),
+                apkUrl = apkUrl,
+                expectedSha256 = state.updateApkSha256,
+                onProgress = { pct ->
+                    _uiState.update { it.copy(updateProgress = pct) }
+                },
+            )
+            _uiState.update {
+                it.copy(
+                    updateProgress = null,
+                    updateError = result.isFailure,
+                )
             }
         }
     }
 
     fun dismissUpdate() {
-        _uiState.update { it.copy(updateTag = null) }
+        updateDownloadJob?.cancel()
+        _uiState.update {
+            it.copy(
+                updateTag = null,
+                updateApkUrl = null,
+                updateApkSha256 = null,
+                updateProgress = null,
+                updateError = false,
+            )
+        }
     }
 
     internal fun isNewerSemver(remote: String, local: String): Boolean {
@@ -416,8 +471,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playerController.playTrack(starter, queue) { settingsStore.recordHistory(it) }
 
         val recentIds = history.take(30).mapTo(mutableSetOf()) { it.videoId }
-        val seedCandidates = (listOf(starter) + queue + likedTracks.shuffled() + history.drop(3).shuffled())
+        val derRe = Regex("""\b(sped\s*up|speed\s*up|slowed|reverb|nightcore|8d|bass\s*boost(?:ed)?|tik\s*tok|remix|rmx|mash\s*up|bootleg|pitch(?:ed)?|hardstyle|karaoke|instrumental|flip|rework)\b|(?:ремикс|спид\s*ап|замедл|мэшап|бутлег|караоке|инструментал|эдит)""", RegexOption.IGNORE_CASE)
+        val seedCandidates = (listOf(starter) + likedTracks.shuffled() + history.drop(3).shuffled() + queue)
             .distinctBy { it.videoId }
+            .filter { it.videoId == starter.videoId || !derRe.containsMatchIn(it.title) }
+            .ifEmpty { (listOf(starter) + queue).distinctBy { it.videoId } }
         val seeds = mutableListOf<String>()
         val usedArtists = mutableSetOf<String>()
         for (tr in seedCandidates) {

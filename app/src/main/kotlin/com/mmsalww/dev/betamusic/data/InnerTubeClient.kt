@@ -1081,39 +1081,72 @@ object InnerTubeClient {
         }.filter { it.isNotEmpty() }
         if (buckets.isEmpty()) return@withContext emptyList()
 
+        val derivativeRegex = Regex(
+            """\b(sped\s*up|speed\s*up|slowed|reverb|nightcore|8d|bass\s*boost(?:ed)?|tik\s*tok|remix|rmx|mash\s*up|bootleg|pitch(?:ed)?|hardstyle|karaoke|instrumental|flip|rework|vip\s*mix|club\s*mix|extended\s*mix|radio\s*edit)\b|(?:ремикс|спид\s*ап|замедл|мэшап|бутлег|караоке|инструментал|эдит)""",
+            RegexOption.IGNORE_CASE,
+        )
+        fun baseTitle(title: String): String = title
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""\(.*?\)|\[.*?\]|\{.*?\}"""), " ")
+            .replace(Regex("""\b(feat\.?|ft\.?|prod\.?|official|audio|video|lyrics?)\b.*"""), " ")
+            .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
+            .trim()
+        fun durSec(dur: String): Int {
+            val parts = dur.trim().split(":").map { it.toIntOrNull() ?: return 0 }
+            return when (parts.size) {
+                2 -> parts[0] * 60 + parts[1]
+                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                else -> 0
+            }
+        }
+
         val seen = excludeIds.toMutableSet()
+        val seenTitles = mutableSetOf<String>()
         val maxLen = buckets.maxOf { it.size }
         val flat = mutableListOf<Track>()
         for (i in 0 until maxLen) {
             for (bucket in buckets) {
                 if (i >= bucket.size) continue
                 val tr = bucket[i]
-                if (seen.add(tr.videoId)) {
-                    flat.add(tr)
-                }
+                if (tr.videoId in seen) continue
+                val sec = durSec(tr.durationText)
+                if (sec in 1..54) continue
+                val base = baseTitle(tr.title)
+                if (base.isNotEmpty() && base in seenTitles) continue
+                seen.add(tr.videoId)
+                if (base.isNotEmpty()) seenTitles.add(base)
+                flat.add(tr)
             }
         }
 
-        val remaining = flat.toMutableList()
+        val ordered = flat.sortedBy { if (derivativeRegex.containsMatchIn(it.title)) 1 else 0 }
+        val remaining = ordered.toMutableList()
         val merged = mutableListOf<Track>()
         val artistCounts = mutableMapOf<String, Int>()
         val lastArtists = ArrayDeque<String>()
+        var derivativeCount = 0
+        val maxDerivatives = 1
+        val maxPerArtist = 2
 
         while (remaining.isNotEmpty()) {
             var pickIdx = remaining.indexOfFirst { tr ->
+                val isDer = derivativeRegex.containsMatchIn(tr.title)
+                if (isDer && (derivativeCount >= maxDerivatives || merged.size < 3)) return@indexOfFirst false
                 val a = tr.artist.trim().lowercase(Locale.ROOT)
                 if (a.isEmpty()) return@indexOfFirst true
-                if ((artistCounts[a] ?: 0) >= 3) return@indexOfFirst false
+                if ((artistCounts[a] ?: 0) >= maxPerArtist) return@indexOfFirst false
                 a !in lastArtists
             }
             if (pickIdx == -1) {
                 pickIdx = remaining.indexOfFirst { tr ->
+                    if (derivativeRegex.containsMatchIn(tr.title) && derivativeCount >= maxDerivatives) return@indexOfFirst false
                     val a = tr.artist.trim().lowercase(Locale.ROOT)
-                    a.isEmpty() || (artistCounts[a] ?: 0) < 3
+                    a.isEmpty() || (artistCounts[a] ?: 0) < maxPerArtist
                 }
             }
             if (pickIdx == -1) break
             val picked = remaining.removeAt(pickIdx)
+            if (derivativeRegex.containsMatchIn(picked.title)) derivativeCount += 1
             merged.add(picked)
             val a = picked.artist.trim().lowercase(Locale.ROOT)
             if (a.isNotEmpty()) {
