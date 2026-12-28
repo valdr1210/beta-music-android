@@ -211,47 +211,6 @@ fun NowPlayingSheet(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            if (downloadState is TrackDownloadState.Downloading) {
-                                onCancelDownload()
-                            } else {
-                                onDownload()
-                            }
-                        },
-                    ) {
-                        when (downloadState) {
-                            is TrackDownloadState.Downloading -> {
-                                CircularProgressIndicator(
-                                    progress = { (downloadState.percent / 100f).coerceIn(0.05f, 1f) },
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            is TrackDownloadState.Done -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = strings.downloadedLabel,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            is TrackDownloadState.Error -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = strings.downloadErrorLabel,
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            null -> {
-                                Icon(
-                                    imageVector = Icons.Rounded.Download,
-                                    contentDescription = strings.download,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
                     IconButton(onClick = { showTrackMenu = true }) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
