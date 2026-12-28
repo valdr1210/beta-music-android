@@ -340,13 +340,13 @@ fun ArtistScreen(
                                                     artworkUrl = item.artworkUrl,
                                                 )
                                                 val shelfQueue = shelf.items
-                                                    .filter { !it.videoId.isNullOrBlank() }
-                                                    .map {
+                                                    .mapNotNull { shelfItem ->
+                                                        val vid = shelfItem.videoId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
                                                         Track(
-                                                            videoId = it.videoId!!,
-                                                            title = it.title,
+                                                            videoId = vid,
+                                                            title = shelfItem.title,
                                                             artist = displayName,
-                                                            artworkUrl = it.artworkUrl,
+                                                            artworkUrl = shelfItem.artworkUrl,
                                                         )
                                                     }
                                                 onPlayTrack(t, shelfQueue.ifEmpty { listOf(t) })

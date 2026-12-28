@@ -130,6 +130,11 @@ class MusicService : MediaSessionService() {
                     customCommand: SessionCommand,
                     args: Bundle,
                 ): ListenableFuture<SessionResult> {
+                    val isTrusted = controller.uid == android.os.Process.myUid() ||
+                        session.isMediaNotificationController(controller)
+                    if (!isTrusted) {
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
+                    }
                     if (customCommand.customAction == ACTION_TOGGLE_LIKE) {
                         WebMediaBridge.onToggleLike?.invoke()
                         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))

@@ -32,6 +32,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -57,8 +60,13 @@ class PlayerController(context: Context) {
     private var webView: WebView? = null
     private var usingWebFallback: Boolean = false
     private var usingUncutStream: Boolean = false
-    private val uncutFailedIds = mutableSetOf<String>()
+    private val uncutFailedIds = java.util.Collections.newSetFromMap(
+        object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 200
+        },
+    )
     private var webHasSeenCurrentId: Boolean = false
+    private var pendingWebAllowPlay: Boolean = true
     private var webPollGeneration: Long = 0L
     private var unexpectedVidStreak: Int = 0
     private var staleWebVidPolls: Int = 0
@@ -162,38 +170,39 @@ class PlayerController(context: Context) {
         )
 
         scope.launch {
-            while (true) {
-                val cur = _state.value
-                val active = cur.currentTrack != null && (cur.isPlaying || cur.isBuffering)
-                if (active) {
-                    if (usingWebFallback && webView != null) {
-                        pollWebViewState()
-                    } else if (playJob?.isActive != true) {
-                        val c = controller
-                        val curId = cur.currentTrack?.videoId
-                        val itemMatches = c?.currentMediaItem?.mediaId == null || curId == null || c.currentMediaItem?.mediaId == curId
-                        if (c != null && itemMatches) {
-                            val pos = c.currentPosition.coerceAtLeast(0L)
-                            val dur = c.duration.takeIf { it > 0L } ?: cur.durationMs
-                            _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
+            _state
+                .map { it.currentTrack != null && (it.isPlaying || it.isBuffering) }
+                .distinctUntilChanged()
+                .collectLatest { active ->
+                    if (!active) return@collectLatest
+                    while (true) {
+                        val cur = _state.value
+                        if (usingWebFallback && webView != null) {
+                            pollWebViewState()
+                        } else if (playJob?.isActive != true) {
+                            val c = controller
+                            val curId = cur.currentTrack?.videoId
+                            val itemMatches = c?.currentMediaItem?.mediaId == null || curId == null || c.currentMediaItem?.mediaId == curId
+                            if (c != null && itemMatches) {
+                                val pos = c.currentPosition.coerceAtLeast(0L)
+                                val dur = c.duration.takeIf { it > 0L } ?: cur.durationMs
+                                _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
 
-                            if (sponsorEnabled && !usingUncutStream && c.isPlaying) {
-                                val hit = sponsorSegments.firstOrNull {
-                                    it.category in sponsorCategories &&
-                                        pos in it.startMs until (it.endMs - 500) &&
-                                        (it.category == "outro" || dur <= 0L || it.endMs < dur - 500L)
-                                }
-                                if (hit != null) {
-                                    c.seekTo(hit.endMs)
+                                if (sponsorEnabled && !usingUncutStream && c.isPlaying) {
+                                    val hit = sponsorSegments.firstOrNull {
+                                        it.category in sponsorCategories &&
+                                            pos in it.startMs until (it.endMs - 500) &&
+                                            (it.category == "outro" || dur <= 0L || it.endMs < dur - 500L)
+                                    }
+                                    if (hit != null) {
+                                        c.seekTo(hit.endMs)
+                                    }
                                 }
                             }
                         }
+                        delay(500)
                     }
-                    delay(500)
-                } else {
-                    delay(1000)
                 }
-            }
         }
     }
 
@@ -233,9 +242,11 @@ class PlayerController(context: Context) {
                         )
                         return
                     }
+                    val allowPlay = pendingWebAllowPlay
                     view?.evaluateJavascript(
                         """
                         (function() {
+                          window.__bm_allow_play = $allowPlay;
                           if (window.__bm_allow_play === false) return;
                           window.__bm_ended = false;
                           if (window.__bm_play_timer) { clearInterval(window.__bm_play_timer); window.__bm_play_timer = null; }
@@ -311,7 +322,7 @@ class PlayerController(context: Context) {
         val wv = ensureWebView()
         val allowPlay = pendingWantPlay ?: true
         pendingWantPlay = null
-        wv.evaluateJavascript("window.__bm_allow_play = $allowPlay; window.__bm_ended = false; if (window.__bm_play_timer) { clearInterval(window.__bm_play_timer); window.__bm_play_timer = null; } var v=document.querySelector('video'); if(v) v.pause();", null)
+        pendingWebAllowPlay = allowPlay
         wv.loadUrl("https://music.youtube.com/watch?v=$safeId")
     }
 
@@ -547,10 +558,12 @@ class PlayerController(context: Context) {
         if (usingWebFallback || webView != null) {
             usingWebFallback = false
             webHasSeenCurrentId = false
+            pendingWebAllowPlay = false
             webView?.evaluateJavascript(
                 "window.__bm_allow_play=false;window.__bm_ended=false;if(window.__bm_play_timer){clearInterval(window.__bm_play_timer);window.__bm_play_timer=null;}var v=document.querySelector('video');if(v)v.pause();",
                 null,
             )
+            webView?.stopLoading()
         }
         // Immediately update media notification / lock screen metadata on track skip
         publishWebBridge()
@@ -642,11 +655,12 @@ class PlayerController(context: Context) {
             return
         }
         if (usingWebFallback) {
-            val nextPlaying = !_state.value.isPlaying
-            _state.value = _state.value.copy(isPlaying = nextPlaying)
+            val nextPlaying = !(_state.value.isPlaying || _state.value.isBuffering)
+            pendingWebAllowPlay = nextPlaying
+            _state.value = _state.value.copy(isPlaying = nextPlaying, isBuffering = if (!nextPlaying) false else _state.value.isBuffering)
             publishWebBridge()
             webView?.evaluateJavascript(
-                "(function(){var v=document.querySelector('video');if(!v)return;if(v.paused)v.play();else v.pause();})();",
+                "window.__bm_allow_play=$nextPlaying;(function(){var v=document.querySelector('video');if(!v)return;if($nextPlaying)v.play();else v.pause();})();",
                 null,
             )
             return
@@ -754,20 +768,35 @@ class PlayerController(context: Context) {
         }
     }
 
-    fun onSignOut() {
-        webPollGeneration += 1L
-        unexpectedVidStreak = 0
-        staleWebVidPolls = 0
+    fun stop() {
+        playJob?.cancel()
+        lyricsJob?.cancel()
+        sponsorJob?.cancel()
+        sleepJob?.cancel()
+        sponsorSegments = emptyList()
         usingWebFallback = false
+        usingUncutStream = false
         webHasSeenCurrentId = false
+        pendingWebAllowPlay = false
+        pendingWantPlay = null
+        controller?.stop()
+        controller?.clearMediaItems()
         webView?.evaluateJavascript(
-            "window.__bm_allow_play=false;if(window.__bm_play_timer){clearInterval(window.__bm_play_timer);window.__bm_play_timer=null;}var v=document.querySelector('video');if(v)v.pause();",
+            "window.__bm_allow_play=false;window.__bm_ended=false;if(window.__bm_play_timer){clearInterval(window.__bm_play_timer);window.__bm_play_timer=null;}var v=document.querySelector('video');if(v)v.pause();",
             null,
         )
         webView?.stopLoading()
+        _state.value = PlaybackState()
+        publishWebBridge()
+    }
+
+    fun onSignOut() {
+        stop()
+        webPollGeneration += 1L
+        unexpectedVidStreak = 0
+        staleWebVidPolls = 0
         webView?.destroy()
         webView = null
-        publishWebBridge()
     }
 
     fun release() {

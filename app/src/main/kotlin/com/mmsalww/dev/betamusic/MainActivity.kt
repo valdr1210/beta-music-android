@@ -92,12 +92,41 @@ import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private var pendingDownload: Pair<Track, String?>? = null
+    private var storagePermissionDeniedMessage: String = "Storage permission is required to save downloads"
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
             viewModel.playerController.refreshNotification()
         }
+    }
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val pending = pendingDownload
+        pendingDownload = null
+        if (granted && pending != null) {
+            viewModel.downloadTrack(pending.first, pending.second)
+        } else if (!granted) {
+            android.widget.Toast.makeText(this, storagePermissionDeniedMessage, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    internal fun requestDownloadWithPermission(track: Track, cookie: String?, deniedMessage: String) {
+        storagePermissionDeniedMessage = deniedMessage
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingDownload = track to cookie
+                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                return
+            }
+        }
+        viewModel.downloadTrack(track, cookie)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -115,13 +144,21 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            BetterMusicApp(viewModel = viewModel)
+            BetterMusicApp(
+                viewModel = viewModel,
+                onRequestDownload = { track, cookie, deniedMsg ->
+                    requestDownloadWithPermission(track, cookie, deniedMsg)
+                },
+            )
         }
     }
 }
 
 @Composable
-private fun BetterMusicApp(viewModel: MainViewModel) {
+private fun BetterMusicApp(
+    viewModel: MainViewModel,
+    onRequestDownload: (Track, String?, String) -> Unit,
+) {
     val settingsStore = viewModel.settingsStore
     val playerController = viewModel.playerController
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -133,6 +170,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
     val history by settingsStore.history.collectAsStateWithLifecycle()
     val historyLoaded by settingsStore.historyLoaded.collectAsStateWithLifecycle()
     val authCookie by settingsStore.authCookie.collectAsStateWithLifecycle()
+    val authLoaded by settingsStore.authLoaded.collectAsStateWithLifecycle()
     val accountInfo by settingsStore.accountInfo.collectAsStateWithLifecycle()
 
     val currentVideoId by remember(playerController) {
@@ -148,13 +186,19 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
         playerController.state.map { it.queue.size }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = 0)
 
-    val language = AppLanguage.fromCode(settings.language)
-    val hl = language.code.substringBefore("_")
-    val gl = language.code.substringAfter("_", "RU")
-    val strings = stringsFor(language)
-    val style = AppThemeStyle.entries.firstOrNull { it.id == settings.themeStyle } ?: AppThemeStyle.MD3
-    val palette = AccentPalette.entries.firstOrNull { it.id == settings.palette } ?: AccentPalette.LAVENDER
-    val gruvbox = GruvboxAccent.entries.firstOrNull { it.id == settings.gruvboxAccent } ?: GruvboxAccent.YELLOW
+    val language = remember(settings.language) { AppLanguage.fromCode(settings.language) }
+    val hl = remember(language) { language.code.substringBefore("_") }
+    val gl = remember(language) { language.code.substringAfter("_", "RU") }
+    val strings = remember(language) { stringsFor(language) }
+    val style = remember(settings.themeStyle) {
+        AppThemeStyle.entries.firstOrNull { it.id == settings.themeStyle } ?: AppThemeStyle.MD3
+    }
+    val palette = remember(settings.palette) {
+        AccentPalette.entries.firstOrNull { it.id == settings.palette } ?: AccentPalette.LAVENDER
+    }
+    val gruvbox = remember(settings.gruvboxAccent) {
+        GruvboxAccent.entries.firstOrNull { it.id == settings.gruvboxAccent } ?: GruvboxAccent.YELLOW
+    }
 
     LaunchedEffect(
         settings.sponsorBlockEnabled,
@@ -191,7 +235,8 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
         }
     }
 
-    LaunchedEffect(language.code, authCookie) {
+    LaunchedEffect(language.code, authCookie, authLoaded) {
+        if (!authLoaded) return@LaunchedEffect
         viewModel.loadHome(hl = hl, gl = gl, cookie = authCookie)
         viewModel.syncAuthState(hl = hl, gl = gl, cookie = authCookie)
     }
@@ -262,6 +307,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
             bottomBar = {
                 Column {
                     MiniPlayerBarHost(
+                        strings = strings,
                         playerController = playerController,
                         onExpand = { viewModel.setShowNowPlaying(true) },
                     )
@@ -368,6 +414,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                         accountInfo = accountInfo,
                         onOpenLogin = { viewModel.setShowLogin(true) },
                         onSignOut = {
+                            viewModel.resetMix()
                             playerController.onSignOut()
                             com.mmsalww.dev.betamusic.data.InnerTubeClient.clearCaches()
                             settingsStore.setAuthCookie(null)
@@ -442,7 +489,11 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                                     .background(MaterialTheme.colorScheme.primary),
                             )
                             Text(
-                                text = strings.updateAvailable.replace("%s", tag),
+                                text = if (ui.updateNeedsPermission) {
+                                    strings.updateAllowInstall
+                                } else {
+                                    strings.updateAvailable.replace("%s", tag)
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -515,6 +566,11 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
                 onArtistClick = { name, track -> viewModel.openArtistByName(name, track, hl = hl, gl = gl, cookie = authCookie) },
                 onStartMix = { track -> viewModel.startMix(track, listOf(track), hl = hl, gl = gl, cookie = authCookie) },
                 onClearQueue = { viewModel.resetMix() },
+                downloads = ui.downloads,
+                onDownload = { track ->
+                    onRequestDownload(track, authCookie, strings.storagePermissionNeeded)
+                },
+                onCancelDownload = { videoId -> viewModel.cancelDownload(videoId) },
             )
         }
 
@@ -639,6 +695,7 @@ private fun BetterMusicApp(viewModel: MainViewModel) {
 
 @Composable
 private fun MiniPlayerBarHost(
+    strings: UiStrings,
     playerController: PlayerController,
     onExpand: () -> Unit,
 ) {
@@ -649,6 +706,7 @@ private fun MiniPlayerBarHost(
             onExpand = onExpand,
             onTogglePlay = { playerController.togglePlayPause() },
             onNext = { playerController.skipNext() },
+            strings = strings,
         )
     }
 }
@@ -663,6 +721,9 @@ private fun NowPlayingSheetHost(
     onArtistClick: (String, Track?) -> Unit,
     onStartMix: (Track) -> Unit,
     onClearQueue: () -> Unit,
+    downloads: Map<String, com.mmsalww.dev.betamusic.data.TrackDownloadState>,
+    onDownload: (Track) -> Unit,
+    onCancelDownload: (String) -> Unit,
 ) {
     val playback by playerController.state.collectAsStateWithLifecycle()
     val current = playback.currentTrack ?: return
@@ -685,5 +746,8 @@ private fun NowPlayingSheetHost(
             playerController.clearQueue()
         },
         onStartMix = { onStartMix(current) },
+        downloadState = downloads[current.videoId],
+        onDownload = { onDownload(current) },
+        onCancelDownload = { onCancelDownload(current.videoId) },
     )
 }

@@ -20,8 +20,8 @@ android {
     applicationId = "com.mmsalww.dev.betamusic"
     minSdk = 26
     targetSdk = 36
-    versionCode = 15
-    versionName = "1.6.0"
+    versionCode = 16
+    versionName = "1.7.0"
   }
 
   signingConfigs {
@@ -54,7 +54,7 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
   }
 

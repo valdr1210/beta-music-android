@@ -143,8 +143,8 @@ fun SettingsScreen(
                         Text(
                             text = when {
                                 isSignedIn && accountInfo.name.isNotBlank() -> accountInfo.name
-                                isSignedIn -> "Google Account"
-                                else -> "Sign in with Google"
+                                isSignedIn -> strings.googleAccount
+                                else -> strings.signInWithGoogle
                             },
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.SemiBold,
@@ -163,7 +163,7 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        text = if (isSignedIn) "Sign out" else "Sign in",
+                        text = if (isSignedIn) strings.signOut else strings.signIn,
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -196,7 +196,7 @@ fun SettingsScreen(
                         if (settings.themeStyle == AppThemeStyle.GRUVBOX.id) {
                             Text(strings.gruvboxAccent, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(GruvboxAccent.entries) { g ->
+                                items(GruvboxAccent.entries, key = { it.id }) { g ->
                                     ColorSwatch(
                                         color = g.color,
                                         selected = settings.gruvboxAccent == g.id,
@@ -207,6 +207,7 @@ fun SettingsScreen(
                                     CustomColorButton(
                                         color = customColor,
                                         selected = settings.gruvboxAccent == "custom",
+                                        contentDescription = strings.customColor,
                                         onClick = { showCustomColorDialog = true },
                                     )
                                 }
@@ -221,7 +222,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.alpha(if (dynamicActive) 0.55f else 1f),
                             ) {
-                                items(AccentPalette.entries) { p ->
+                                items(AccentPalette.entries, key = { it.id }) { p ->
                                     ColorSwatch(
                                         color = p.primaryDark,
                                         selected = !dynamicActive && settings.palette == p.id,
@@ -232,6 +233,7 @@ fun SettingsScreen(
                                     CustomColorButton(
                                         color = customColor,
                                         selected = !dynamicActive && settings.palette == "custom",
+                                        contentDescription = strings.customColor,
                                         onClick = { showCustomColorDialog = true },
                                     )
                                 }
@@ -281,12 +283,12 @@ fun SettingsScreen(
                         )
                         if (settings.sponsorBlockEnabled) {
                             val categories = listOf(
-                                "sponsor" to "Реклама",
-                                "selfpromo" to "Самореклама",
-                                "interaction" to "Подписка",
-                                "music_offtopic" to "Вне музыки",
-                                "intro" to "Интро",
-                                "outro" to "Аутро",
+                                "sponsor" to strings.sponsorCatSponsor,
+                                "selfpromo" to strings.sponsorCatSelfPromo,
+                                "interaction" to strings.sponsorCatInteraction,
+                                "music_offtopic" to strings.sponsorCatOfftopic,
+                                "intro" to strings.sponsorCatIntro,
+                                "outro" to strings.sponsorCatOutro,
                             )
                             FlowRow(
                                 modifier = Modifier
@@ -322,7 +324,7 @@ fun SettingsScreen(
                         )
                         if (settings.syncedLyricsEnabled) {
                             val providers = listOf(
-                                "auto" to "Авто",
+                                "auto" to strings.autoLabel,
                                 "lrclib" to "LRCLIB",
                                 "ytmusic" to "YouTube Music",
                                 "lyricsovh" to "Lyrics.ovh",
@@ -441,8 +443,8 @@ fun SettingsScreen(
     if (showSignOutConfirm) {
         AlertDialog(
             onDismissRequest = { showSignOutConfirm = false },
-            title = { Text("Выйти из аккаунта?") },
-            text = { Text("Куки авторизации YouTube Music будут удалены с устройства.") },
+            title = { Text(strings.signOutConfirmTitle) },
+            text = { Text(strings.signOutConfirmDesc) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -450,12 +452,12 @@ fun SettingsScreen(
                         onSignOut()
                     },
                 ) {
-                    Text("Выйти")
+                    Text(strings.signOut)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showSignOutConfirm = false }) {
-                    Text("Отмена")
+                    Text(strings.cancel)
                 }
             },
         )
@@ -463,6 +465,7 @@ fun SettingsScreen(
 
     if (showCustomColorDialog) {
         CustomColorDialog(
+            strings = strings,
             initialHex = settings.customAccentHex,
             onDismiss = { showCustomColorDialog = false },
             onApply = { hex ->
@@ -483,6 +486,7 @@ fun SettingsScreen(
 private fun CustomColorButton(
     color: Color,
     selected: Boolean,
+    contentDescription: String,
     onClick: () -> Unit,
 ) {
     val bg = if (selected) color else MaterialTheme.colorScheme.surfaceContainerHigh
@@ -512,7 +516,7 @@ private fun CustomColorButton(
         ) {
             Icon(
                 imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Add,
-                contentDescription = "Свой цвет",
+                contentDescription = contentDescription,
                 tint = iconTint,
                 modifier = Modifier.size(18.dp),
             )
@@ -522,6 +526,7 @@ private fun CustomColorButton(
 
 @Composable
 private fun CustomColorDialog(
+    strings: UiStrings,
     initialHex: String,
     onDismiss: () -> Unit,
     onApply: (String) -> Unit,
@@ -540,6 +545,10 @@ private fun CustomColorDialog(
         String.format(java.util.Locale.ROOT, "#%06X", 0xFFFFFF and previewColor.toArgb())
     }
     var hexInput by remember(initialHex) { mutableStateOf(hexFromHsv) }
+    val isHexValid = remember(hexInput) {
+        val clean = hexInput.trim().removePrefix("#")
+        clean.length == 6 && clean.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }
+    }
     val syncHexFromHsv = {
         val c = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)))
         hexInput = String.format(java.util.Locale.ROOT, "#%06X", 0xFFFFFF and c.toArgb())
@@ -547,7 +556,7 @@ private fun CustomColorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Свой цвет") },
+        title = { Text(strings.customColor) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
@@ -568,15 +577,15 @@ private fun CustomColorDialog(
                 }
 
                 Column {
-                    Text("Оттенок", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(strings.hue, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Slider(value = hue, onValueChange = { hue = it; syncHexFromHsv() }, valueRange = 0f..360f)
                 }
                 Column {
-                    Text("Насыщенность", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(strings.saturation, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Slider(value = sat, onValueChange = { sat = it; syncHexFromHsv() }, valueRange = 0f..1f)
                 }
                 Column {
-                    Text("Яркость", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(strings.brightness, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Slider(value = value, onValueChange = { value = it; syncHexFromHsv() }, valueRange = 0.3f..1f)
                 }
 
@@ -595,19 +604,28 @@ private fun CustomColorDialog(
                         }
                     },
                     label = { Text("HEX") },
+                    isError = !isHexValid,
+                    supportingText = if (!isHexValid) {
+                        { Text(strings.hexInvalidHint) }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onApply(hexFromHsv) }) {
-                Text("Применить")
+            TextButton(
+                enabled = isHexValid,
+                onClick = { onApply(hexFromHsv) },
+            ) {
+                Text(strings.apply)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Отмена")
+                Text(strings.cancel)
             }
         },
     )

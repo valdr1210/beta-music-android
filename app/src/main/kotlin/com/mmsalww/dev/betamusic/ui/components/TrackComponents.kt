@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.mmsalww.dev.betamusic.data.Track
 import com.mmsalww.dev.betamusic.playback.PlaybackState
+import com.mmsalww.dev.betamusic.ui.i18n.UiStrings
 
 private val artistNoiseWords = setOf(
     "композиция", "песня", "видео", "клип", "сингл", "альбом", "эпизод",
@@ -232,6 +233,7 @@ fun MiniPlayerBar(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    strings: UiStrings? = null,
 ) {
     val track = playback.currentTrack ?: return
     val progress = if (playback.durationMs > 0L) {
@@ -298,7 +300,7 @@ fun MiniPlayerBar(
                     } else {
                         Icon(
                             imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                            contentDescription = strings?.playPause ?: if (playback.isPlaying) "Pause" else "Play",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(22.dp),
                         )
@@ -310,7 +312,7 @@ fun MiniPlayerBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
+                        contentDescription = strings?.nextTrack ?: "Next",
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }

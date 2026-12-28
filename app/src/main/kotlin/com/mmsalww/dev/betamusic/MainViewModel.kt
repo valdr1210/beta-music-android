@@ -12,7 +12,11 @@ import com.mmsalww.dev.betamusic.data.InnerTubeClient
 import com.mmsalww.dev.betamusic.data.SearchResults
 import com.mmsalww.dev.betamusic.data.SettingsStore
 import com.mmsalww.dev.betamusic.data.Track
+import com.mmsalww.dev.betamusic.data.TrackDownloadState
+import com.mmsalww.dev.betamusic.data.UpdateInstallResult
+import com.mmsalww.dev.betamusic.data.UpdateInstaller
 import com.mmsalww.dev.betamusic.playback.PlayerController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -59,6 +63,8 @@ data class AppUiState(
     val updateApkSha256: String? = null,
     val updateProgress: Int? = null,
     val updateError: Boolean = false,
+    val updateNeedsPermission: Boolean = false,
+    val downloads: Map<String, TrackDownloadState> = emptyMap(),
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -80,6 +86,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var authJob: Job? = null
     private var updateChecked = false
     private var updateDownloadJob: Job? = null
+    private val downloadJobs = mutableMapOf<String, Job>()
+    private var emptyMixRefillAttempts = 0
+    private var nextMixRefillAllowedMs = 0L
+
+    private fun putDownloadState(videoId: String, state: TrackDownloadState) {
+        _uiState.update { st ->
+            val updated = LinkedHashMap<String, TrackDownloadState>(st.downloads.size + 1)
+            updated.putAll(st.downloads)
+            updated.remove(videoId)
+            updated[videoId] = state
+            while (updated.size > 50) {
+                val evictKey = updated.entries.firstOrNull { it.value !is TrackDownloadState.Downloading }?.key
+                    ?: break
+                updated.remove(evictKey)
+            }
+            st.copy(downloads = updated)
+        }
+    }
 
     fun checkForUpdate() {
         if (updateChecked) return
@@ -87,10 +111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val info = withContext(Dispatchers.IO) {
                 runCatching {
-                    val app = getApplication<Application>()
-                    val localVer = app.packageManager
-                        .getPackageInfo(app.packageName, 0)
-                        .versionName ?: "1.6.0"
+                    val localVer = BuildConfig.VERSION_NAME
                     val req = Request.Builder()
                         .url("https://api.github.com/repos/valdr1210/beta-music-android/releases/latest")
                         .header("Accept", "application/vnd.github+json")
@@ -145,9 +166,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val apkUrl = state.updateApkUrl ?: return
         if (state.updateProgress != null) return
         updateDownloadJob?.cancel()
-        _uiState.update { it.copy(updateProgress = 0, updateError = false) }
+        _uiState.update { it.copy(updateProgress = 0, updateError = false, updateNeedsPermission = false) }
         updateDownloadJob = viewModelScope.launch {
-            val result = com.mmsalww.dev.betamusic.data.UpdateInstaller.downloadAndInstall(
+            val result = UpdateInstaller.downloadAndInstall(
                 context = getApplication(),
                 apkUrl = apkUrl,
                 expectedSha256 = state.updateApkSha256,
@@ -159,6 +180,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     updateProgress = null,
                     updateError = result.isFailure,
+                    updateNeedsPermission = result.getOrNull() == UpdateInstallResult.NEEDS_PERMISSION,
                 )
             }
         }
@@ -173,6 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 updateApkSha256 = null,
                 updateProgress = null,
                 updateError = false,
+                updateNeedsPermission = false,
             )
         }
     }
@@ -255,6 +278,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mixGeneration += 1L
         mixJob?.cancel()
         mixRefillJob?.cancel()
+        emptyMixRefillAttempts = 0
+        nextMixRefillAllowedMs = 0L
         _uiState.update { it.copy(mixActiveIds = emptySet(), mixUsedSeeds = emptySet(), mixRefilling = false) }
     }
 
@@ -379,12 +404,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             artistPickerJob = viewModelScope.launch {
                 split.forEach { name ->
-                    async {
-                        val found = runCatching {
+                    launch {
+                        val found = try {
                             val res = InnerTubeClient.searchAll(name, hl = hl, gl = gl, cookie = cookie)
                             res.artists.firstOrNull { it.name.equals(name, ignoreCase = true) }
                                 ?: res.artists.firstOrNull()
-                        }.getOrNull()
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            null
+                        }
                         if (found != null) {
                             _uiState.update { cur ->
                                 if (cur.artistPickerChoices != split) cur
@@ -504,7 +533,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refillMixIfNeeded(hl: String, gl: String, cookie: String?) {
         val state = _uiState.value
-        if (state.mixRefilling || state.mixActiveIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (state.mixRefilling || state.mixActiveIds.isEmpty() || now < nextMixRefillAllowedMs) return
         val myGen = mixGeneration
         _uiState.update { it.copy(mixRefilling = true) }
         mixRefillJob = viewModelScope.launch {
@@ -539,9 +569,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     if (myGen != mixGeneration) return@launch
                     if (extra.isNotEmpty()) {
+                        emptyMixRefillAttempts = 0
+                        nextMixRefillAllowedMs = 0L
                         _uiState.update { it.copy(mixActiveIds = it.mixActiveIds + extra.map { t -> t.videoId }) }
                         playerController.appendMixTracks(extra, recentIds = recentIds)
+                    } else {
+                        emptyMixRefillAttempts = (emptyMixRefillAttempts + 1).coerceAtMost(4)
+                        nextMixRefillAllowedMs = System.currentTimeMillis() + (30_000L shl (emptyMixRefillAttempts - 1))
                     }
+                } else {
+                    emptyMixRefillAttempts = (emptyMixRefillAttempts + 1).coerceAtMost(4)
+                    nextMixRefillAllowedMs = System.currentTimeMillis() + (30_000L shl (emptyMixRefillAttempts - 1))
                 }
             } finally {
                 if (myGen == mixGeneration) {
@@ -551,7 +589,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun downloadTrack(track: Track, cookie: String?) {
+        val currentState = _uiState.value.downloads[track.videoId]
+        if (currentState is TrackDownloadState.Downloading) return
+        val uncutEnabled = settingsStore.settings.value.uncutEnabled
+        val job = viewModelScope.launch {
+            try {
+                com.mmsalww.dev.betamusic.data.TrackDownloader.downloadTrack(
+                    context = getApplication(),
+                    track = track,
+                    uncutEnabled = uncutEnabled,
+                    cookie = cookie,
+                ) { dlState ->
+                    putDownloadState(track.videoId, dlState)
+                }
+            } finally {
+                downloadJobs.remove(track.videoId)
+            }
+        }
+        downloadJobs[track.videoId] = job
+    }
+
+    fun cancelDownload(videoId: String) {
+        downloadJobs.remove(videoId)?.cancel()
+        _uiState.update { st ->
+            if (videoId !in st.downloads) st
+            else st.copy(downloads = st.downloads - videoId)
+        }
+    }
+
     override fun onCleared() {
+        downloadJobs.values.forEach { it.cancel() }
+        downloadJobs.clear()
+        settingsStore.close()
         playerController.release()
         super.onCleared()
     }

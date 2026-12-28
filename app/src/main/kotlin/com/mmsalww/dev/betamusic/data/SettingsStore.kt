@@ -1,13 +1,16 @@
 package com.mmsalww.dev.betamusic.data
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -16,6 +19,7 @@ class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("better_music_prefs", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val stateLock = Any()
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -28,20 +32,46 @@ class SettingsStore(context: Context) {
 
     private val _historyLoaded = MutableStateFlow(false)
     val historyLoaded: StateFlow<Boolean> = _historyLoaded.asStateFlow()
+
+    private val _authCookie = MutableStateFlow<String?>(null)
+    val authCookie: StateFlow<String?> = _authCookie.asStateFlow()
+
+    private val _authLoaded = MutableStateFlow(false)
+    val authLoaded: StateFlow<Boolean> = _authLoaded.asStateFlow()
+
+    private val _accountInfo = MutableStateFlow(AccountInfo())
+    val accountInfo: StateFlow<AccountInfo> = _accountInfo.asStateFlow()
+
     private val pendingLikesAdded = mutableListOf<Track>()
     private val pendingLikesRemoved = mutableSetOf<String>()
     private val pendingHistoryAdded = mutableListOf<Track>()
     private var diskLoaded = false
+    @Volatile private var authCookieOverridden = false
+    @Volatile private var accountInfoOverridden = false
 
     init {
         ioScope.launch {
+            val loadedCookie = loadSecret("auth_cookie_enc", "auth_cookie")
+            if (!authCookieOverridden) {
+                _authCookie.value = loadedCookie
+            }
+            val loadedInfo = AccountInfo(
+                name = loadSecret("account_name_enc", "account_name").orEmpty(),
+                email = loadSecret("account_email_enc", "account_email").orEmpty(),
+                avatarUrl = loadSecret("account_avatar_enc", "account_avatar").orEmpty(),
+            )
+            if (!accountInfoOverridden) {
+                _accountInfo.value = loadedInfo
+            }
+            _authLoaded.value = true
+
             val loadedLikes = loadTracks("liked_tracks")
             val loadedHistory = loadTracks("history_tracks")
             var mergedLikes: List<Track> = emptyList()
             var mergedHistory: List<Track> = emptyList()
             var needsSaveLikes = false
             var needsSaveHistory = false
-            synchronized(pendingLikesAdded) {
+            synchronized(stateLock) {
                 diskLoaded = true
                 if (pendingLikesAdded.isNotEmpty() || pendingLikesRemoved.isNotEmpty()) {
                     needsSaveLikes = true
@@ -80,6 +110,9 @@ class SettingsStore(context: Context) {
         val sealed = SecretBox.encrypt(legacy)
         if (sealed != null) {
             prefs.edit().putString(encKey, sealed).remove(legacyPlainKey).apply()
+        } else {
+            Log.e("BetterMusic", "Failed to migrate legacy secret $legacyPlainKey to Keystore")
+            prefs.edit().remove(legacyPlainKey).apply()
         }
         return legacy
     }
@@ -92,21 +125,12 @@ class SettingsStore(context: Context) {
             val sealed = SecretBox.encrypt(clean)
             if (sealed != null) {
                 prefs.edit().putString(encKey, sealed).remove(legacyPlainKey).apply()
+            } else {
+                Log.e("BetterMusic", "Failed to encrypt secret $encKey with Keystore; clearing stale keys")
+                prefs.edit().remove(encKey).remove(legacyPlainKey).apply()
             }
         }
     }
-
-    private val _authCookie = MutableStateFlow(loadSecret("auth_cookie_enc", "auth_cookie"))
-    val authCookie: StateFlow<String?> = _authCookie.asStateFlow()
-
-    private val _accountInfo = MutableStateFlow(
-        AccountInfo(
-            name = loadSecret("account_name_enc", "account_name").orEmpty(),
-            email = loadSecret("account_email_enc", "account_email").orEmpty(),
-            avatarUrl = loadSecret("account_avatar_enc", "account_avatar").orEmpty(),
-        ),
-    )
-    val accountInfo: StateFlow<AccountInfo> = _accountInfo.asStateFlow()
 
     private fun loadSettings(): AppSettings = AppSettings(
         themeStyle = prefs.getString("theme_style", "md3") ?: "md3",
@@ -132,8 +156,7 @@ class SettingsStore(context: Context) {
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
-        val next = transform(_settings.value)
-        _settings.value = next
+        val next = _settings.updateAndGet(transform)
         prefs.edit()
             .putString("theme_style", next.themeStyle)
             .putString("palette", next.palette)
@@ -156,23 +179,32 @@ class SettingsStore(context: Context) {
 
     fun setAuthCookie(cookie: String?) {
         val clean = cookie?.trim()?.takeIf { it.isNotEmpty() }
+        authCookieOverridden = true
         _authCookie.value = clean
         if (clean == null) {
+            accountInfoOverridden = true
             _accountInfo.value = AccountInfo()
-            saveSecret("auth_cookie_enc", "auth_cookie", null)
-            saveSecret("account_name_enc", "account_name", null)
-            saveSecret("account_email_enc", "account_email", null)
-            saveSecret("account_avatar_enc", "account_avatar", null)
+            ioScope.launch {
+                saveSecret("auth_cookie_enc", "auth_cookie", null)
+                saveSecret("account_name_enc", "account_name", null)
+                saveSecret("account_email_enc", "account_email", null)
+                saveSecret("account_avatar_enc", "account_avatar", null)
+            }
         } else {
-            saveSecret("auth_cookie_enc", "auth_cookie", clean)
+            ioScope.launch {
+                saveSecret("auth_cookie_enc", "auth_cookie", clean)
+            }
         }
     }
 
     fun setAccountInfo(info: AccountInfo) {
+        accountInfoOverridden = true
         _accountInfo.value = info
-        saveSecret("account_name_enc", "account_name", info.name)
-        saveSecret("account_email_enc", "account_email", info.email)
-        saveSecret("account_avatar_enc", "account_avatar", info.avatarUrl)
+        ioScope.launch {
+            saveSecret("account_name_enc", "account_name", info.name)
+            saveSecret("account_email_enc", "account_email", info.email)
+            saveSecret("account_avatar_enc", "account_avatar", info.avatarUrl)
+        }
     }
 
     private fun loadTracks(key: String): List<Track> {
@@ -189,7 +221,7 @@ class SettingsStore(context: Context) {
     fun toggleLike(track: Track) {
         var shouldSave = false
         var nextSnapshot: List<Track> = emptyList()
-        synchronized(pendingLikesAdded) {
+        synchronized(stateLock) {
             if (!diskLoaded) {
                 val wasPendingAdded = pendingLikesAdded.any { it.videoId == track.videoId }
                 val wasPendingRemoved = track.videoId in pendingLikesRemoved
@@ -217,7 +249,7 @@ class SettingsStore(context: Context) {
     fun recordHistory(track: Track) {
         var shouldSave = false
         var nextSnapshot: List<Track> = emptyList()
-        synchronized(pendingLikesAdded) {
+        synchronized(stateLock) {
             if (!diskLoaded) {
                 pendingHistoryAdded.removeAll { it.videoId == track.videoId }
                 pendingHistoryAdded.add(0, track)
@@ -231,5 +263,9 @@ class SettingsStore(context: Context) {
             }
             if (shouldSave) saveTracks("history_tracks", nextSnapshot)
         }
+    }
+
+    fun close() {
+        ioScope.cancel()
     }
 }

@@ -78,6 +78,12 @@ object InnerTubeClient {
         return "SAPISIDHASH ${ts}_$hex"
     }
 
+    internal fun accountCacheKey(cookie: String?): String {
+        if (cookie.isNullOrBlank()) return "anon"
+        val digest = MessageDigest.getInstance("SHA-256").digest(cookie.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(Locale.ROOT, it) }
+    }
+
     private fun postJson(
         endpoint: String,
         body: JsonObject,
@@ -101,7 +107,7 @@ object InnerTubeClient {
             headers = headers,
             allowErrorBody = true,
         ) ?: return null
-        return runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+        return runCatching { json.parseToJsonElement(text).asObj() }.getOrNull()
     }
 
     private fun webContext(hl: String = "ru", gl: String = "RU", signedIn: Boolean = false): JsonObject =
@@ -217,15 +223,15 @@ object InnerTubeClient {
         ) ?: return@withContext null
 
         val header = findObjectByKey(root, "activeAccountHeaderRenderer") ?: return@withContext null
-        val name = header["accountName"]?.jsonObject
-            ?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("text")?.jsonPrimitive?.contentOrNull
-            ?: header["accountName"]?.jsonObject?.get("simpleText")?.jsonPrimitive?.contentOrNull
+        val name = header["accountName"].asObj()
+            ?.get("runs").asArr()?.firstOrNull().asObj()
+            ?.get("text").asStr()
+            ?: header["accountName"].asObj()?.get("simpleText").asStr()
             ?: ""
-        var email = header["email"]?.jsonObject
-            ?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject
-            ?.get("text")?.jsonPrimitive?.contentOrNull
-            ?: header["email"]?.jsonObject?.get("simpleText")?.jsonPrimitive?.contentOrNull
+        var email = header["email"].asObj()
+            ?.get("runs").asArr()?.firstOrNull().asObj()
+            ?.get("text").asStr()
+            ?: header["email"].asObj()?.get("simpleText").asStr()
             ?: ""
 
         // YouTube Music account_menu often omits email and returns only @handle;
@@ -247,15 +253,15 @@ object InnerTubeClient {
             email = findEmailString(root) ?: ""
         }
         if (email.isBlank()) {
-            email = header["channelHandle"]?.jsonObject
-                ?.get("runs")?.jsonArray?.firstOrNull()?.jsonObject
-                ?.get("text")?.jsonPrimitive?.contentOrNull
-                ?: header["channelHandle"]?.jsonObject?.get("simpleText")?.jsonPrimitive?.contentOrNull
+            email = header["channelHandle"].asObj()
+                ?.get("runs").asArr()?.firstOrNull().asObj()
+                ?.get("text").asStr()
+                ?: header["channelHandle"].asObj()?.get("simpleText").asStr()
                 ?: ""
         }
-        val avatar = header["accountPhoto"]?.jsonObject
-            ?.get("thumbnails")?.jsonArray
-            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+        val avatar = header["accountPhoto"].asObj()
+            ?.get("thumbnails").asArr()
+            ?.lastOrNull().asObj()?.get("url").asStr()
             ?: ""
 
         if (name.isBlank() && email.isBlank() && avatar.isBlank()) null
@@ -348,7 +354,7 @@ object InnerTubeClient {
     ): ArtistPage? = withContext(Dispatchers.IO) {
         if (browseId.isBlank()) return@withContext null
         val signedIn = !cookie.isNullOrBlank()
-        val cacheKey = "$browseId|$hl|$gl|$signedIn"
+        val cacheKey = "$browseId|$hl|$gl|${accountCacheKey(cookie)}"
         synchronized(artistCache) { artistCache[cacheKey] }?.let { return@withContext it }
         val body = buildJsonObject {
             put("context", webContext(hl, gl, signedIn = signedIn))
@@ -361,10 +367,10 @@ object InnerTubeClient {
             cookie = cookie,
         ) ?: return@withContext null
 
-        val headerObj = root["header"]?.jsonObject
-        val immersive = headerObj?.get("musicImmersiveHeaderRenderer")?.jsonObject
-        val visual = headerObj?.get("musicVisualHeaderRenderer")?.jsonObject
-        val basic = headerObj?.get("musicHeaderRenderer")?.jsonObject
+        val headerObj = root["header"].asObj()
+        val immersive = headerObj?.get("musicImmersiveHeaderRenderer").asObj()
+        val visual = headerObj?.get("musicVisualHeaderRenderer").asObj()
+        val basic = headerObj?.get("musicHeaderRenderer").asObj()
         val hdr = immersive ?: visual ?: basic
 
         val name = plainRunsText(hdr?.get("title")).ifBlank { fallbackName }
@@ -372,16 +378,16 @@ object InnerTubeClient {
         val subtitle = plainRunsText(hdr?.get("monthlyListenerCount"))
             .ifBlank { plainRunsText(hdr?.get("subtitle")) }
             .ifBlank { fallbackSubtitle }
-        val artwork = hdr?.get("thumbnail")?.jsonObject
-            ?.get("musicThumbnailRenderer")?.jsonObject
-            ?.get("thumbnail")?.jsonObject
-            ?.get("thumbnails")?.jsonArray
-            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-            ?: hdr?.get("foregroundThumbnail")?.jsonObject
-                ?.get("musicThumbnailRenderer")?.jsonObject
-                ?.get("thumbnail")?.jsonObject
-                ?.get("thumbnails")?.jsonArray
-                ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+        val artwork = hdr?.get("thumbnail").asObj()
+            ?.get("musicThumbnailRenderer").asObj()
+            ?.get("thumbnail").asObj()
+            ?.get("thumbnails").asArr()
+            ?.lastOrNull().asObj()?.get("url").asStr()
+            ?: hdr?.get("foregroundThumbnail").asObj()
+                ?.get("musicThumbnailRenderer").asObj()
+                ?.get("thumbnail").asObj()
+                ?.get("thumbnails").asArr()
+                ?.lastOrNull().asObj()?.get("url").asStr()
             ?: fallbackArtwork
 
         val topSongs = mutableListOf<Track>()
@@ -419,7 +425,7 @@ object InnerTubeClient {
     ): AlbumPage? = withContext(Dispatchers.IO) {
         if (browseId.isBlank()) return@withContext null
         val signedIn = !cookie.isNullOrBlank()
-        val cacheKey = "$browseId|$hl|$gl|$signedIn"
+        val cacheKey = "$browseId|$hl|$gl|${accountCacheKey(cookie)}"
         synchronized(albumCache) { albumCache[cacheKey] }?.let { return@withContext it }
         val body = buildJsonObject {
             put("context", webContext(hl, gl, signedIn = signedIn))
@@ -436,16 +442,16 @@ object InnerTubeClient {
             ?: findObjectByKey(root, "musicDetailHeaderRenderer")
         val title = plainRunsText(respHeader?.get("title")).ifBlank { fallbackTitle }
         val subtitle = plainRunsText(respHeader?.get("subtitle")).ifBlank { fallbackSubtitle }
-        val artwork = respHeader?.get("thumbnail")?.jsonObject
-            ?.get("musicThumbnailRenderer")?.jsonObject
-            ?.get("thumbnail")?.jsonObject
-            ?.get("thumbnails")?.jsonArray
-            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-            ?: respHeader?.get("thumbnail")?.jsonObject
-                ?.get("croppedSquareThumbnailRenderer")?.jsonObject
-                ?.get("thumbnail")?.jsonObject
-                ?.get("thumbnails")?.jsonArray
-                ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+        val artwork = respHeader?.get("thumbnail").asObj()
+            ?.get("musicThumbnailRenderer").asObj()
+            ?.get("thumbnail").asObj()
+            ?.get("thumbnails").asArr()
+            ?.lastOrNull().asObj()?.get("url").asStr()
+            ?: respHeader?.get("thumbnail").asObj()
+                ?.get("croppedSquareThumbnailRenderer").asObj()
+                ?.get("thumbnail").asObj()
+                ?.get("thumbnails").asArr()
+                ?.lastOrNull().asObj()?.get("url").asStr()
             ?: fallbackArtwork
 
         val tracks = mutableListOf<Track>()
@@ -467,12 +473,12 @@ object InnerTubeClient {
     private fun collectTopSongShelf(node: JsonElement, out: MutableList<Track>): String? {
         when (node) {
             is JsonObject -> {
-                val shelf = node["musicShelfRenderer"]?.jsonObject
+                val shelf = node["musicShelfRenderer"].asObj()
                 if (shelf != null) {
                     shelf["contents"]?.let { collectResponsiveItems(it, out) }
-                    return shelf["bottomEndpoint"]?.jsonObject
-                        ?.get("browseEndpoint")?.jsonObject
-                        ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                    return shelf["bottomEndpoint"].asObj()
+                        ?.get("browseEndpoint").asObj()
+                        ?.get("browseId").asStr()
                 }
                 for (v in node.values) {
                     val found = collectTopSongShelf(v, out)
@@ -493,17 +499,17 @@ object InnerTubeClient {
     private fun collectArtistShelves(node: JsonElement, out: MutableList<ArtistShelf>) {
         when (node) {
             is JsonObject -> {
-                val shelf = node["musicCarouselShelfRenderer"]?.jsonObject
+                val shelf = node["musicCarouselShelfRenderer"].asObj()
                 if (shelf != null) {
-                    val title = shelf["header"]?.jsonObject
-                        ?.get("musicCarouselShelfBasicHeaderRenderer")?.jsonObject
-                        ?.get("title")?.jsonObject
-                        ?.get("runs")?.jsonArray
-                        ?.firstOrNull()?.jsonObject
-                        ?.get("text")?.jsonPrimitive?.contentOrNull
+                    val title = shelf["header"].asObj()
+                        ?.get("musicCarouselShelfBasicHeaderRenderer").asObj()
+                        ?.get("title").asObj()
+                        ?.get("runs").asArr()
+                        ?.firstOrNull().asObj()
+                        ?.get("text").asStr()
                         .orEmpty()
                     val items = mutableListOf<ArtistShelfItem>()
-                    shelf["contents"]?.jsonArray?.forEach { elem ->
+                    shelf["contents"].asArr()?.forEach { elem ->
                         parseArtistShelfItem(elem)?.let(items::add)
                     }
                     if (items.isNotEmpty() && title.isNotBlank()) {
@@ -519,28 +525,28 @@ object InnerTubeClient {
     }
 
     private fun parseArtistShelfItem(elem: JsonElement): ArtistShelfItem? {
-        val item = (elem as? JsonObject)?.get("musicTwoRowItemRenderer")?.jsonObject ?: return null
-        val nav = item["navigationEndpoint"]?.jsonObject
-        val videoId = nav?.get("watchEndpoint")?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull
-        val browseId = nav?.get("browseEndpoint")?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull
-        if (videoId.isNullOrBlank() && browseId.isNullOrBlank()) return null
+        val item = elem.asObj()?.get("musicTwoRowItemRenderer").asObj() ?: return null
+        val nav = item["navigationEndpoint"].asObj()
+        val videoId = nav?.get("watchEndpoint").asObj()?.get("videoId").asStr()
+        val browseId = nav?.get("browseEndpoint").asObj()?.get("browseId").asStr()
+        val itemId = videoId?.takeIf { it.isNotBlank() } ?: browseId?.takeIf { it.isNotBlank() } ?: return null
 
-        val title = item["title"]?.jsonObject?.get("runs")?.jsonArray
-            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+        val title = item["title"].asObj()?.get("runs").asArr()
+            ?.firstOrNull().asObj()?.get("text").asStr()
             ?: return null
         val subtitle = item["subtitle"].asObj()?.get("runs").asArr()
             ?.joinToString("") { it.asObj()?.get("text").asStr().orEmpty() }
             ?.trim()
             .orEmpty()
-        val art = item["thumbnailRenderer"]?.jsonObject
-            ?.get("musicThumbnailRenderer")?.jsonObject
-            ?.get("thumbnail")?.jsonObject
-            ?.get("thumbnails")?.jsonArray
-            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+        val art = item["thumbnailRenderer"].asObj()
+            ?.get("musicThumbnailRenderer").asObj()
+            ?.get("thumbnail").asObj()
+            ?.get("thumbnails").asArr()
+            ?.lastOrNull().asObj()?.get("url").asStr()
             .orEmpty()
         val isArtist = browseId?.startsWith("UC") == true
         return ArtistShelfItem(
-            id = videoId ?: browseId!!,
+            id = itemId,
             title = title,
             subtitle = subtitle,
             artworkUrl = art,
@@ -616,33 +622,33 @@ object InnerTubeClient {
                     continue
                 }
 
-                val playability = root["playabilityStatus"]?.jsonObject
-                val status = playability?.get("status")?.jsonPrimitive?.contentOrNull
-                val reason = playability?.get("reason")?.jsonPrimitive?.contentOrNull
-                val streamingData = root["streamingData"]?.jsonObject
+                val playability = root["playabilityStatus"].asObj()
+                val status = playability?.get("status").asStr()
+                val reason = playability?.get("reason").asStr()
+                val streamingData = root["streamingData"].asObj()
                 if (streamingData == null) {
                     Log.d("BetterMusic", "player ${c.clientName} no streamingData: status=$status reason=$reason")
                     continue
                 }
-                val adaptive = streamingData["adaptiveFormats"]?.jsonArray.orEmpty()
-                val formats = streamingData["formats"]?.jsonArray.orEmpty()
+                val adaptive = streamingData["adaptiveFormats"].asArr().orEmpty()
+                val formats = streamingData["formats"].asArr().orEmpty()
 
                 val audioFormats = adaptive
-                    .mapNotNull { it as? JsonObject }
+                    .mapNotNull { it.asObj() }
                     .filter {
-                        it["mimeType"]?.jsonPrimitive?.contentOrNull?.startsWith("audio/") == true &&
-                            it["url"]?.jsonPrimitive?.contentOrNull != null
+                        it["mimeType"].asStr()?.startsWith("audio/") == true &&
+                            it["url"].asStr() != null
                     }
 
                 val bestAudio = audioFormats
-                    .filter { it["mimeType"]?.jsonPrimitive?.contentOrNull?.startsWith("audio/mp4") == true }
-                    .maxByOrNull { it["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0 }
-                    ?: audioFormats.maxByOrNull { it["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0 }
+                    .filter { it["mimeType"].asStr()?.startsWith("audio/mp4") == true }
+                    .maxByOrNull { it["bitrate"].asStr()?.toIntOrNull() ?: 0 }
+                    ?: audioFormats.maxByOrNull { it["bitrate"].asStr()?.toIntOrNull() ?: 0 }
 
-                val foundUrl = bestAudio?.get("url")?.jsonPrimitive?.contentOrNull
-                    ?: formats.mapNotNull { it as? JsonObject }
-                        .firstOrNull { it["url"]?.jsonPrimitive?.contentOrNull != null }
-                        ?.get("url")?.jsonPrimitive?.contentOrNull
+                val foundUrl = bestAudio?.get("url").asStr()
+                    ?: formats.mapNotNull { it.asObj() }
+                        .firstOrNull { it["url"].asStr() != null }
+                        ?.get("url").asStr()
 
                 if (!foundUrl.isNullOrBlank() && foundUrl.startsWith("https://", ignoreCase = true)) {
                     Log.d("BetterMusic", "player ${c.clientName} OK for $videoId")
@@ -677,16 +683,16 @@ object InnerTubeClient {
             headers = headers,
             allowErrorBody = true,
         ) ?: return null
-        return runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+        return runCatching { json.parseToJsonElement(text).asObj() }.getOrNull()
     }
 
     private fun collectChips(node: JsonElement, out: MutableList<String>) {
         when (node) {
             is JsonObject -> {
-                val chip = node["chipCloudChipRenderer"]?.jsonObject
+                val chip = node["chipCloudChipRenderer"].asObj()
                 if (chip != null) {
-                    val text = chip["text"]?.jsonObject?.get("runs")?.jsonArray
-                        ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+                    val text = chip["text"].asObj()?.get("runs").asArr()
+                        ?.firstOrNull().asObj()?.get("text").asStr()
                     if (!text.isNullOrBlank()) out.add(text)
                 } else {
                     node.values.forEach { collectChips(it, out) }
@@ -697,25 +703,25 @@ object InnerTubeClient {
         }
     }
 
-    private fun collectShelves(node: JsonElement, out: MutableList<HomeShelf>) {
+    internal fun collectShelves(node: JsonElement, out: MutableList<HomeShelf>) {
         when (node) {
             is JsonObject -> {
-                val shelf = node["musicCarouselShelfRenderer"]?.jsonObject
+                val shelf = node["musicCarouselShelfRenderer"].asObj()
                 if (shelf != null) {
-                    val title = shelf["header"]?.jsonObject
-                        ?.get("musicCarouselShelfBasicHeaderRenderer")?.jsonObject
-                        ?.get("title")?.jsonObject
-                        ?.get("runs")?.jsonArray
-                        ?.firstOrNull()?.jsonObject
-                        ?.get("text")?.jsonPrimitive?.contentOrNull
+                    val title = shelf["header"].asObj()
+                        ?.get("musicCarouselShelfBasicHeaderRenderer").asObj()
+                        ?.get("title").asObj()
+                        ?.get("runs").asArr()
+                        ?.firstOrNull().asObj()
+                        ?.get("text").asStr()
                         ?: ""
                     val items = mutableListOf<Track>()
-                    shelf["contents"]?.jsonArray?.forEach { elem ->
+                    shelf["contents"].asArr()?.forEach { elem ->
                         parseTwoRowItem(elem)?.let(items::add)
                         collectResponsiveItems(elem, items)
                     }
                     if (items.isNotEmpty()) {
-                        out.add(HomeShelf(title.ifBlank { "Рекомендации" }, items.distinctBy { it.videoId }))
+                        out.add(HomeShelf(title, items.distinctBy { it.videoId }))
                     }
                 } else {
                     node.values.forEach { collectShelves(it, out) }
@@ -726,30 +732,30 @@ object InnerTubeClient {
         }
     }
 
-    private fun collectSearchResults(
+    internal fun collectSearchResults(
         node: JsonElement,
         artists: MutableList<ArtistResult>,
         tracks: MutableList<Track>,
     ) {
         when (node) {
             is JsonObject -> {
-                val card = node["musicCardShelfRenderer"]?.jsonObject
+                val card = node["musicCardShelfRenderer"].asObj()
                 if (card != null) {
-                    val titleRuns = card["title"]?.jsonObject?.get("runs")?.jsonArray
-                    val name = titleRuns?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
-                    val browseId = titleRuns?.firstOrNull()?.jsonObject
-                        ?.get("navigationEndpoint")?.jsonObject
-                        ?.get("browseEndpoint")?.jsonObject
-                        ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                    val titleRuns = card["title"].asObj()?.get("runs").asArr()
+                    val name = titleRuns?.firstOrNull().asObj()?.get("text").asStr()
+                    val browseId = titleRuns?.firstOrNull().asObj()
+                        ?.get("navigationEndpoint").asObj()
+                        ?.get("browseEndpoint").asObj()
+                        ?.get("browseId").asStr()
                     val subtitle = card["subtitle"].asObj()?.get("runs").asArr()
                         ?.joinToString("") { it.asObj()?.get("text").asStr().orEmpty() }
                         ?.trim()
                         .orEmpty()
-                    val art = card["thumbnail"]?.jsonObject
-                        ?.get("musicThumbnailRenderer")?.jsonObject
-                        ?.get("thumbnail")?.jsonObject
-                        ?.get("thumbnails")?.jsonArray
-                        ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                    val art = card["thumbnail"].asObj()
+                        ?.get("musicThumbnailRenderer").asObj()
+                        ?.get("thumbnail").asObj()
+                        ?.get("thumbnails").asArr()
+                        ?.lastOrNull().asObj()?.get("url").asStr()
                         .orEmpty()
                     if (!name.isNullOrBlank() && browseId?.startsWith("UC") == true) {
                         artists.add(ArtistResult(browseId, name, subtitle, art))
@@ -758,20 +764,20 @@ object InnerTubeClient {
                     return
                 }
 
-                val item = node["musicResponsiveListItemRenderer"]?.jsonObject
+                val item = node["musicResponsiveListItemRenderer"].asObj()
                 if (item != null) {
-                    val navBrowse = item["navigationEndpoint"]?.jsonObject
-                        ?.get("browseEndpoint")?.jsonObject
-                        ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                    val navBrowse = item["navigationEndpoint"].asObj()
+                        ?.get("browseEndpoint").asObj()
+                        ?.get("browseId").asStr()
                     if (navBrowse?.startsWith("UC") == true) {
-                        val flex = item["flexColumns"]?.jsonArray.orEmpty()
+                        val flex = item["flexColumns"].asArr().orEmpty()
                         val name = runText(flex.getOrNull(0))
                         val subtitle = runsJoined(flex.getOrNull(1))
-                        val art = item["thumbnail"]?.jsonObject
-                            ?.get("musicThumbnailRenderer")?.jsonObject
-                            ?.get("thumbnail")?.jsonObject
-                            ?.get("thumbnails")?.jsonArray
-                            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                        val art = item["thumbnail"].asObj()
+                            ?.get("musicThumbnailRenderer").asObj()
+                            ?.get("thumbnail").asObj()
+                            ?.get("thumbnails").asArr()
+                            ?.lastOrNull().asObj()?.get("url").asStr()
                             .orEmpty()
                         if (!name.isNullOrBlank()) {
                             artists.add(ArtistResult(navBrowse, name, subtitle, art))
@@ -792,7 +798,7 @@ object InnerTubeClient {
     private fun collectResponsiveItems(node: JsonElement, out: MutableList<Track>) {
         when (node) {
             is JsonObject -> {
-                val item = node["musicResponsiveListItemRenderer"]?.jsonObject
+                val item = node["musicResponsiveListItemRenderer"].asObj()
                 if (item != null) {
                     parseResponsiveItem(item)?.let(out::add)
                 } else {
@@ -805,18 +811,18 @@ object InnerTubeClient {
     }
 
     private fun parseResponsiveItem(item: JsonObject): Track? {
-        val videoId = item["playlistItemData"]?.jsonObject
-            ?.get("videoId")?.jsonPrimitive?.contentOrNull
-            ?: item["overlay"]?.jsonObject
-                ?.get("musicItemThumbnailOverlayRenderer")?.jsonObject
-                ?.get("content")?.jsonObject
-                ?.get("musicPlayButtonRenderer")?.jsonObject
-                ?.get("playNavigationEndpoint")?.jsonObject
-                ?.get("watchEndpoint")?.jsonObject
-                ?.get("videoId")?.jsonPrimitive?.contentOrNull
+        val videoId = item["playlistItemData"].asObj()
+            ?.get("videoId").asStr()
+            ?: item["overlay"].asObj()
+                ?.get("musicItemThumbnailOverlayRenderer").asObj()
+                ?.get("content").asObj()
+                ?.get("musicPlayButtonRenderer").asObj()
+                ?.get("playNavigationEndpoint").asObj()
+                ?.get("watchEndpoint").asObj()
+                ?.get("videoId").asStr()
             ?: return null
 
-        val flex = item["flexColumns"]?.jsonArray.orEmpty()
+        val flex = item["flexColumns"].asArr().orEmpty()
         val title = runText(flex.getOrNull(0)) ?: return null
         val meta = runsJoined(flex.getOrNull(1))
         val parts = meta.split("•").map { it.trim() }.filter { it.isNotEmpty() }
@@ -831,11 +837,11 @@ object InnerTubeClient {
             .firstOrNull()
             .orEmpty()
 
-        val thumbs = item["thumbnail"]?.jsonObject
-            ?.get("musicThumbnailRenderer")?.jsonObject
-            ?.get("thumbnail")?.jsonObject
-            ?.get("thumbnails")?.jsonArray
-        val art = thumbs?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val thumbs = item["thumbnail"].asObj()
+            ?.get("musicThumbnailRenderer").asObj()
+            ?.get("thumbnail").asObj()
+            ?.get("thumbnails").asArr()
+        val art = thumbs?.lastOrNull().asObj()?.get("url").asStr().orEmpty()
 
         val artistBrowseId = extractArtistBrowseId(flex.getOrNull(1))
         return Track(
@@ -850,13 +856,13 @@ object InnerTubeClient {
     }
 
     private fun parseTwoRowItem(elem: JsonElement): Track? {
-        val item = (elem as? JsonObject)?.get("musicTwoRowItemRenderer")?.jsonObject ?: return null
-        val videoId = item["navigationEndpoint"]?.jsonObject
-            ?.get("watchEndpoint")?.jsonObject
-            ?.get("videoId")?.jsonPrimitive?.contentOrNull
+        val item = elem.asObj()?.get("musicTwoRowItemRenderer").asObj() ?: return null
+        val videoId = item["navigationEndpoint"].asObj()
+            ?.get("watchEndpoint").asObj()
+            ?.get("videoId").asStr()
             ?: return null
-        val title = item["title"]?.jsonObject?.get("runs")?.jsonArray
-            ?.firstOrNull()?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+        val title = item["title"].asObj()?.get("runs").asArr()
+            ?.firstOrNull().asObj()?.get("text").asStr()
             ?: return null
         val subtitleRuns = item["subtitle"].asObj()?.get("runs").asArr()
         val rawArtist = subtitleRuns
@@ -866,19 +872,19 @@ object InnerTubeClient {
         val artist = cleanArtistLabel(rawArtist)
         val artistBrowseId = subtitleRuns
             ?.mapNotNull { run ->
-                (run as? JsonObject)
-                    ?.get("navigationEndpoint")?.jsonObject
-                    ?.get("browseEndpoint")?.jsonObject
-                    ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                run.asObj()
+                    ?.get("navigationEndpoint").asObj()
+                    ?.get("browseEndpoint").asObj()
+                    ?.get("browseId").asStr()
                     ?.takeIf { it.startsWith("UC") }
             }
             ?.firstOrNull()
             .orEmpty()
-        val art = item["thumbnailRenderer"]?.jsonObject
-            ?.get("musicThumbnailRenderer")?.jsonObject
-            ?.get("thumbnail")?.jsonObject
-            ?.get("thumbnails")?.jsonArray
-            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+        val art = item["thumbnailRenderer"].asObj()
+            ?.get("musicThumbnailRenderer").asObj()
+            ?.get("thumbnail").asObj()
+            ?.get("thumbnails").asArr()
+            ?.lastOrNull().asObj()?.get("url").asStr()
             .orEmpty()
         return Track(
             videoId = videoId,
@@ -931,7 +937,7 @@ object InnerTubeClient {
     private fun findLyricsBrowseId(node: JsonElement): String? {
         when (node) {
             is JsonObject -> {
-                val bid = node["browseId"]?.jsonPrimitive?.contentOrNull
+                val bid = node["browseId"].asStr()
                 if (bid != null && bid.startsWith("MPLYt_")) return bid
                 for (v in node.values) {
                     findLyricsBrowseId(v)?.let { return it }
@@ -964,22 +970,22 @@ object InnerTubeClient {
             userAgent = WEB_UA,
             cookie = cookie,
         ) ?: return@withContext null
-        root["videoDetails"]?.jsonObject
-            ?.get("channelId")?.jsonPrimitive?.contentOrNull
+        root["videoDetails"].asObj()
+            ?.get("channelId").asStr()
             ?.takeIf { it.startsWith("UC") }
     }
 
     private fun extractArtistBrowseId(flexColumn: JsonElement?): String {
-        val runs = flexColumn?.jsonObject
-            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
-            ?.get("text")?.jsonObject
-            ?.get("runs")?.jsonArray
+        val runs = flexColumn.asObj()
+            ?.get("musicResponsiveListItemFlexColumnRenderer").asObj()
+            ?.get("text").asObj()
+            ?.get("runs").asArr()
             ?: return ""
         return runs.mapNotNull { run ->
-            (run as? JsonObject)
-                ?.get("navigationEndpoint")?.jsonObject
-                ?.get("browseEndpoint")?.jsonObject
-                ?.get("browseId")?.jsonPrimitive?.contentOrNull
+            run.asObj()
+                ?.get("navigationEndpoint").asObj()
+                ?.get("browseEndpoint").asObj()
+                ?.get("browseId").asStr()
                 ?.takeIf { it.startsWith("UC") }
         }.firstOrNull().orEmpty()
     }
@@ -1022,19 +1028,19 @@ object InnerTubeClient {
         }
         walk(root)
         panels.mapNotNull { panel ->
-            val vid = panel["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val vid = panel["videoId"].asStr()?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
             if (vid == seedVideoId) return@mapNotNull null
             val title = plainRunsText(panel["title"])
             if (title.isBlank()) return@mapNotNull null
-            val byline = panel["shortBylineText"] as? JsonObject
+            val byline = panel["shortBylineText"].asObj()
             val artist = cleanArtistLabel(plainRunsText(byline).ifBlank { "YouTube Music" })
-            val artistBrowseId = (byline?.get("runs") as? JsonArray)
+            val artistBrowseId = byline?.get("runs").asArr()
                 ?.mapNotNull { run ->
-                    (run as? JsonObject)
-                        ?.get("navigationEndpoint")?.jsonObject
-                        ?.get("browseEndpoint")?.jsonObject
-                        ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                    run.asObj()
+                        ?.get("navigationEndpoint").asObj()
+                        ?.get("browseEndpoint").asObj()
+                        ?.get("browseId").asStr()
                         ?.takeIf { it.startsWith("UC") }
                 }?.firstOrNull().orEmpty()
             val thumbs = panel["thumbnail"].asObj()?.get("thumbnails").asArr()
@@ -1159,14 +1165,14 @@ object InnerTubeClient {
     }
 
     private fun plainRunsText(node: JsonElement?): String {
-        val obj = node as? JsonObject ?: return ""
-        val runs = obj["runs"] as? JsonArray
+        val obj = node.asObj() ?: return ""
+        val runs = obj["runs"].asArr()
         if (runs != null) {
             return runs.joinToString("") {
-                (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+                it.asObj()?.get("text").asStr().orEmpty()
             }.trim()
         }
-        return (obj["simpleText"]?.jsonPrimitive?.contentOrNull).orEmpty().trim()
+        return obj["simpleText"].asStr().orEmpty().trim()
     }
 
     private fun runText(flexColumn: JsonElement?): String? =

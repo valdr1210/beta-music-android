@@ -1,5 +1,6 @@
 package com.mmsalww.dev.betamusic.data
 
+import com.mmsalww.dev.betamusic.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -123,7 +124,7 @@ object LyricsClient {
     }
 
     private fun getJsonString(url: String): String? =
-        HttpClient.getString(url, mapOf("User-Agent" to "BetaMusicAndroid/1.4.2"))
+        HttpClient.getString(url, mapOf("User-Agent" to "BetaMusicAndroid/${BuildConfig.VERSION_NAME}"))
 
     internal fun parseLrc(lrc: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()

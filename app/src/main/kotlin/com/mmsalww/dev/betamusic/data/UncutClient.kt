@@ -9,10 +9,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Request
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 
 object UncutClient {
     private const val INDEX_URL = "https://raw.githubusercontent.com/valdr1210/beta-bd/refs/heads/main/index.json"
@@ -43,7 +42,14 @@ object UncutClient {
     private var lastRemoteAttemptMs: Long = 0L
     private val loadLock = Any()
 
-    private fun isAllowedAudioUrl(value: String): Boolean {
+    private val noRedirectClient by lazy {
+        HttpClient.client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    internal fun isAllowedAudioUrl(value: String): Boolean {
         return runCatching {
             val uri = URI(value)
             uri.scheme.equals("https", ignoreCase = true) &&
@@ -80,19 +86,28 @@ object UncutClient {
         return "${normalizeText(artist)}|${normalizeText(title)}"
     }
 
-    private fun fetchRemoteJson(urlStr: String): String? {
+    private fun fetchRemoteJson(urlStr: String, redirectsLeft: Int = 2): String? {
+        if (!isAllowedAudioUrl(urlStr)) return null
         return runCatching {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 8000
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-            }
-            try {
-                if (conn.responseCode !in 200..299) return@runCatching null
-                val len = conn.contentLengthLong
-                if (len > MAX_REMOTE_BYTES) return@runCatching null
-                conn.inputStream.use { input ->
+            val req = Request.Builder()
+                .url(urlStr)
+                .get()
+                .build()
+            noRedirectClient.newCall(req).execute().use { res ->
+                if (res.code in 301..308 && redirectsLeft > 0) {
+                    val loc = res.header("Location") ?: return@use null
+                    val resolved = URI(urlStr).resolve(loc).toString()
+                    return@use if (isAllowedAudioUrl(resolved)) {
+                        fetchRemoteJson(resolved, redirectsLeft - 1)
+                    } else {
+                        null
+                    }
+                }
+                if (!res.isSuccessful) return@use null
+                val body = res.body ?: return@use null
+                val len = body.contentLength()
+                if (len > MAX_REMOTE_BYTES) return@use null
+                body.byteStream().use { input ->
                     val buf = ByteArray(8192)
                     val out = ByteArrayOutputStream()
                     var total = 0
@@ -100,13 +115,11 @@ object UncutClient {
                         val n = input.read(buf)
                         if (n <= 0) break
                         total += n
-                        if (total > MAX_REMOTE_BYTES) return@runCatching null
+                        if (total > MAX_REMOTE_BYTES) return@use null
                         out.write(buf, 0, n)
                     }
                     out.toString(Charsets.UTF_8.name())
                 }
-            } finally {
-                conn.disconnect()
             }
         }.getOrNull()
     }

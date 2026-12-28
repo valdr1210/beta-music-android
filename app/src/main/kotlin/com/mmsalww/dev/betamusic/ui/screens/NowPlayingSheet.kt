@@ -38,9 +38,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -88,6 +91,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mmsalww.dev.betamusic.data.Track
+import com.mmsalww.dev.betamusic.data.TrackDownloadState
 import com.mmsalww.dev.betamusic.playback.PlaybackState
 import com.mmsalww.dev.betamusic.ui.components.ArtworkBox
 import com.mmsalww.dev.betamusic.ui.components.cleanArtistText
@@ -112,6 +116,9 @@ fun NowPlayingSheet(
     onAddToQueue: () -> Unit = {},
     onClearQueue: () -> Unit = {},
     onStartMix: () -> Unit = {},
+    downloadState: TrackDownloadState? = null,
+    onDownload: () -> Unit = {},
+    onCancelDownload: () -> Unit = {},
 ) {
     val track = playback.currentTrack ?: return
     val context = LocalContext.current
@@ -204,192 +211,52 @@ fun NowPlayingSheet(
                             )
                         }
                     }
-                    IconButton(onClick = { showTrackMenu = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Menu",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            if (showTrackMenu) {
-                val isRu = strings.cancel.equals("Отмена", ignoreCase = true)
-                val trackUrl = "https://music.youtube.com/watch?v=${Uri.encode(track.videoId)}"
-                val cleanArtist = cleanArtistText(track.artist)
-                val durationLabel = if (playback.durationMs > 0L) formatTimeMs(playback.durationMs) else ""
-                val subtitleLine = listOf(cleanArtist, durationLabel).filter { it.isNotBlank() }.joinToString(" • ")
-
-                ModalBottomSheet(
-                    onDismissRequest = { showTrackMenu = false },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    dragHandle = null,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    IconButton(
+                        onClick = {
+                            if (downloadState is TrackDownloadState.Downloading) {
+                                onCancelDownload()
+                            } else {
+                                onDownload()
+                            }
+                        },
                     ) {
-                        // Header: title, subtitle, like, close
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (subtitleLine.isNotBlank()) {
-                                    Text(
-                                        text = subtitleLine,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            IconButton(onClick = { onToggleLike(track) }) {
-                                Icon(
-                                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                    contentDescription = strings.like,
-                                    tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        when (downloadState) {
+                            is TrackDownloadState.Downloading -> {
+                                CircularProgressIndicator(
+                                    progress = { (downloadState.percent / 100f).coerceIn(0.05f, 1f) },
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                            IconButton(onClick = { showTrackMenu = false }) {
+                            is TrackDownloadState.Done -> {
                                 Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = strings.close,
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = strings.downloadedLabel,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            is TrackDownloadState.Error -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = strings.downloadErrorLabel,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            null -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = strings.download,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-
-                        Spacer(Modifier.height(8.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                        Spacer(Modifier.height(14.dp))
-
-                        // 3 quick action tiles
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            TrackMenuTile(
-                                icon = Icons.Rounded.PlaylistPlay,
-                                label = if (isRu) "Включить следующим" else "Play next",
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    onPlayNext()
-                                    showTrackMenu = false
-                                    Toast.makeText(
-                                        context,
-                                        if (isRu) "Добавлено следующим" else "Playing next",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
-                            )
-                            TrackMenuTile(
-                                icon = Icons.Rounded.ContentCopy,
-                                label = if (isRu) "Копировать ссылку" else "Copy link",
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText(track.title, trackUrl))
-                                    showTrackMenu = false
-                                    Toast.makeText(
-                                        context,
-                                        if (isRu) "Ссылка скопирована" else "Link copied",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                },
-                            )
-                            TrackMenuTile(
-                                icon = Icons.Rounded.Share,
-                                label = if (isRu) "Поделиться" else "Share",
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    showTrackMenu = false
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, track.title)
-                                        putExtra(Intent.EXTRA_TEXT, "${track.title} — $cleanArtist\n$trackUrl")
-                                    }
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent.createChooser(
-                                                shareIntent,
-                                                if (isRu) "Поделиться" else "Share",
-                                            ),
-                                        )
-                                    }
-                                },
-                            )
-                        }
-
-                        Spacer(Modifier.height(14.dp))
-
-                        TrackMenuRow(
-                            icon = Icons.Rounded.Radio,
-                            label = if (isRu) "Включить микс" else "Start mix",
-                            onClick = {
-                                showTrackMenu = false
-                                onStartMix()
-                            },
-                        )
-                        TrackMenuRow(
-                            icon = Icons.Rounded.QueueMusic,
-                            label = if (isRu) "Добавить в очередь" else "Add to queue",
-                            onClick = {
-                                onAddToQueue()
-                                showTrackMenu = false
-                                Toast.makeText(
-                                    context,
-                                    if (isRu) "Добавлено в очередь" else "Added to queue",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
-                        )
-                        if (cleanArtist.isNotBlank()) {
-                            TrackMenuRow(
-                                icon = Icons.Rounded.Person,
-                                label = if (isRu) "Перейти на страницу исполнителя" else "Go to artist",
-                                onClick = {
-                                    showTrackMenu = false
-                                    onArtistClick(cleanArtist)
-                                },
-                            )
-                        }
-                        TrackMenuRow(
-                            icon = Icons.Rounded.OpenInNew,
-                            label = if (isRu) "Открыть в YouTube Music" else "Open in YouTube Music",
-                            onClick = {
-                                showTrackMenu = false
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trackUrl)))
-                                }
-                            },
-                        )
-                        TrackMenuRow(
-                            icon = Icons.Rounded.ClearAll,
-                            label = if (isRu) "Очистить очередь" else "Clear queue",
-                            onClick = {
-                                onClearQueue()
-                                showTrackMenu = false
-                                Toast.makeText(
-                                    context,
-                                    if (isRu) "Очередь очищена" else "Queue cleared",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
+                    }
+                    IconButton(onClick = { showTrackMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = strings.menu,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -762,6 +629,187 @@ fun NowPlayingSheet(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (showTrackMenu) {
+        val trackUrl = "https://music.youtube.com/watch?v=${Uri.encode(track.videoId)}"
+        val cleanArtist = cleanArtistText(track.artist)
+        val durationLabel = if (playback.durationMs > 0L) formatTimeMs(playback.durationMs) else ""
+        val subtitleLine = listOf(cleanArtist, durationLabel).filter { it.isNotBlank() }.joinToString(" • ")
+
+        ModalBottomSheet(
+            onDismissRequest = { showTrackMenu = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            dragHandle = null,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (subtitleLine.isNotBlank()) {
+                            Text(
+                                text = subtitleLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    IconButton(onClick = { onToggleLike(track) }) {
+                        Icon(
+                            imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (isLiked) strings.unlike else strings.like,
+                            tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { showTrackMenu = false }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = strings.close,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TrackMenuTile(
+                        icon = Icons.Rounded.PlaylistPlay,
+                        label = strings.playNext,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            onPlayNext()
+                            showTrackMenu = false
+                            Toast.makeText(context, strings.playingNextToast, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    TrackMenuTile(
+                        icon = Icons.Rounded.ContentCopy,
+                        label = strings.copyLink,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText(track.title, trackUrl))
+                            showTrackMenu = false
+                            Toast.makeText(context, strings.linkCopiedToast, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                    TrackMenuTile(
+                        icon = Icons.Rounded.Share,
+                        label = strings.share,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            showTrackMenu = false
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, track.title)
+                                putExtra(Intent.EXTRA_TEXT, "${track.title} — $cleanArtist\n$trackUrl")
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, strings.share))
+                            }
+                        },
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                TrackMenuRow(
+                    icon = Icons.Rounded.Radio,
+                    label = strings.startMix,
+                    onClick = {
+                        showTrackMenu = false
+                        onStartMix()
+                    },
+                )
+                TrackMenuRow(
+                    icon = Icons.Rounded.QueueMusic,
+                    label = strings.addToQueue,
+                    onClick = {
+                        onAddToQueue()
+                        showTrackMenu = false
+                        Toast.makeText(context, strings.addedToQueueToast, Toast.LENGTH_SHORT).show()
+                    },
+                )
+                if (cleanArtist.isNotBlank()) {
+                    TrackMenuRow(
+                        icon = Icons.Rounded.Person,
+                        label = strings.goToArtist,
+                        onClick = {
+                            showTrackMenu = false
+                            onArtistClick(cleanArtist)
+                        },
+                    )
+                }
+                TrackMenuRow(
+                    icon = when (downloadState) {
+                        is TrackDownloadState.Downloading -> Icons.Rounded.Close
+                        is TrackDownloadState.Done -> Icons.Rounded.Check
+                        is TrackDownloadState.Error -> Icons.Rounded.ErrorOutline
+                        null -> Icons.Rounded.Download
+                    },
+                    label = when (downloadState) {
+                        is TrackDownloadState.Downloading ->
+                            "${strings.downloadingPct.format(downloadState.percent)} (${strings.cancelDownload})"
+                        is TrackDownloadState.Done -> strings.downloadDone
+                        is TrackDownloadState.Error -> strings.downloadErrorRetry
+                        null -> strings.downloadTrack
+                    },
+                    onClick = {
+                        if (downloadState is TrackDownloadState.Downloading) {
+                            onCancelDownload()
+                        } else {
+                            onDownload()
+                            Toast.makeText(context, strings.downloadStartedToast, Toast.LENGTH_SHORT).show()
+                        }
+                        showTrackMenu = false
+                    },
+                )
+                TrackMenuRow(
+                    icon = Icons.Rounded.OpenInNew,
+                    label = strings.openInYtMusic,
+                    onClick = {
+                        showTrackMenu = false
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trackUrl)))
+                        }
+                    },
+                )
+                TrackMenuRow(
+                    icon = Icons.Rounded.ClearAll,
+                    label = strings.clearQueue,
+                    onClick = {
+                        onClearQueue()
+                        showTrackMenu = false
+                        Toast.makeText(context, strings.queueClearedToast, Toast.LENGTH_SHORT).show()
+                    },
+                )
             }
         }
     }

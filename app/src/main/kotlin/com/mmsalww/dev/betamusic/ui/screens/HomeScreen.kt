@@ -177,10 +177,8 @@ fun HomeScreen(
         else -> coreShelves
     }
 
-    val displayChips = remember(chips) {
-        chips.ifEmpty {
-            listOf("Заряд энергии", "Вечеринка", "В дороге", "Тренировка", "Релакс", "Фокус")
-        }
+    val displayChips = remember(chips, strings.moodChips) {
+        chips.ifEmpty { strings.moodChips }
     }
 
     val quickItems = remember(recentTracks, speedDial) {
@@ -213,7 +211,7 @@ fun HomeScreen(
                 ) {
                     BetterMusicLogoMark(modifier = Modifier.size(34.dp))
                     Text(
-                        text = "βeta Music",
+                        text = strings.appName,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -241,7 +239,7 @@ fun HomeScreen(
                         } else {
                             Icon(
                                 imageVector = if (isSignedIn) Icons.Rounded.VerifiedUser else Icons.Rounded.AccountCircle,
-                                contentDescription = null,
+                                contentDescription = if (isSignedIn) accountInfo.name.ifBlank { strings.accountLabel } else strings.signIn,
                                 tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
                             )
                         }
@@ -256,7 +254,7 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(displayChips) { chip ->
+                items(displayChips, key = { it }) { chip ->
                     FilterChip(
                         selected = false,
                         onClick = { onChipClick(chip) },
@@ -285,20 +283,20 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Войдите в аккаунт Google",
+                                text = strings.signInPromptTitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Подтянутся ваши плейлисты, лайки и рекомендации",
+                                text = strings.signInPromptDesc,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         FilledTonalButton(onClick = onOpenAccount) {
-                            Text("Войти")
+                            Text(strings.signIn)
                         }
                     }
                 }
@@ -628,7 +626,8 @@ private fun YourMixWaveCard(
             var timeSec by remember { mutableFloatStateOf(0f) }
             val lifecycleOwner = LocalLifecycleOwner.current
 
-            LaunchedEffect(lifecycleOwner) {
+            LaunchedEffect(lifecycleOwner, isPlaying) {
+                if (!isPlaying) return@LaunchedEffect
                 lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     val startNanos = withFrameNanos { it }
                     var lastTick = 0L
