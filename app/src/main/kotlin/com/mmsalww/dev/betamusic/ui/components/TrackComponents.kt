@@ -1,7 +1,13 @@
 package com.mmsalww.dev.betamusic.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +28,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,18 +37,52 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.mmsalww.dev.betamusic.R
 import com.mmsalww.dev.betamusic.data.Track
+import com.mmsalww.dev.betamusic.data.UncutClient
 import com.mmsalww.dev.betamusic.playback.PlaybackState
 import com.mmsalww.dev.betamusic.ui.i18n.UiStrings
+
+val LocalUncutEnabled = compositionLocalOf { true }
+val LocalOnTrackLongPress = compositionLocalOf<((Track) -> Unit)?> { null }
+
+@Composable
+fun rememberIsUncutTrack(track: Track): Boolean {
+    if (UncutClient.isRemovedTrackId(track.videoId)) return true
+    val enabled = LocalUncutEnabled.current
+    if (!enabled) return false
+    val indexVer by UncutClient.indexVersion.collectAsStateWithLifecycle()
+    return remember(track.videoId, track.artist, track.title, indexVer) {
+        UncutClient.hasMatchSync(track)
+    }
+}
+
+@Composable
+fun UncutBadge(
+    modifier: Modifier = Modifier,
+    size: Dp = 15.dp,
+) {
+    Image(
+        painter = painterResource(id = R.drawable.ic_uncut_badge),
+        contentDescription = "Uncut",
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(size),
+    )
+}
 
 private val artistNoiseWords = setOf(
     "композиция", "песня", "видео", "клип", "сингл", "альбом", "эпизод",
@@ -118,6 +159,7 @@ fun ArtworkBox(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
     track: Track,
@@ -126,7 +168,10 @@ fun TrackRow(
     onClick: () -> Unit,
     onToggleLike: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val globalLongPress = LocalOnTrackLongPress.current
+    val isUncut = rememberIsUncutTrack(track)
     val bg = if (isCurrent) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
     } else {
@@ -137,7 +182,12 @@ fun TrackRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    if (onLongClick != null) onLongClick() else globalLongPress?.invoke(track)
+                },
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -150,14 +200,23 @@ fun TrackRow(
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isUncut) {
+                    UncutBadge(size = 15.dp)
+                }
+            }
             val cleanArtist = remember(track.artist) { cleanArtistText(track.artist) }
             if (cleanArtist.isNotBlank() || track.durationText.isNotBlank()) {
                 val meta = listOf(cleanArtist, track.durationText)
@@ -183,17 +242,23 @@ fun TrackRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ShelfCard(
     track: Track,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val globalLongPress = LocalOnTrackLongPress.current
+    val isUncut = rememberIsUncutTrack(track)
     Column(
         modifier = modifier
             .width(148.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { globalLongPress?.invoke(track) },
+            )
             .padding(4.dp),
     ) {
         ArtworkBox(
@@ -205,14 +270,23 @@ fun ShelfCard(
             cornerRadius = 14,
         )
         Spacer(Modifier.height(8.dp))
-        Text(
-            text = track.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = track.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (isUncut) {
+                UncutBadge(size = 13.dp)
+            }
+        }
         val cleanArtist = remember(track.artist) { cleanArtistText(track.artist) }
         if (cleanArtist.isNotBlank()) {
             Text(
@@ -233,14 +307,21 @@ fun MiniPlayerBar(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    onPrev: () -> Unit = {},
     strings: UiStrings? = null,
 ) {
     val track = playback.currentTrack ?: return
-    val progress = if (playback.durationMs > 0L) {
+    val isUncut = rememberIsUncutTrack(track)
+    val rawProgress = if (playback.durationMs > 0L) {
         (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
+    val smoothProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = 140, easing = LinearEasing),
+        label = "miniProgress",
+    )
 
     Surface(
         modifier = modifier
@@ -255,9 +336,9 @@ fun MiniPlayerBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 ArtworkBox(
                     url = track.artworkUrl,
@@ -266,15 +347,25 @@ fun MiniPlayerBar(
                     cornerRadius = 10,
                     hdSize = 240,
                 )
+                Spacer(Modifier.width(4.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isUncut) {
+                            UncutBadge(size = 13.dp)
+                        }
+                    }
                     Text(
                         text = remember(track.artist) { cleanArtistText(track.artist) },
                         style = MaterialTheme.typography.bodySmall,
@@ -283,9 +374,20 @@ fun MiniPlayerBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                IconButton(
+                    onClick = onPrev,
+                    modifier = Modifier.size(38.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = strings?.previousTrack ?: "Previous",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable(onClick = onTogglePlay),
@@ -308,22 +410,23 @@ fun MiniPlayerBar(
                 }
                 IconButton(
                     onClick = onNext,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = strings?.nextTrack ?: "Next",
                         tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
             LinearProgressIndicator(
-                progress = { progress },
+                progress = { smoothProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(2.dp),
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
             )
         }
     }

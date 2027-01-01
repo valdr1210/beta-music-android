@@ -1,9 +1,19 @@
 package com.mmsalww.dev.betamusic.ui.screens
 
 import android.os.Build
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +37,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -82,6 +94,7 @@ fun SettingsScreen(
     accountInfo: AccountInfo,
     onOpenLogin: () -> Unit,
     onSignOut: () -> Unit,
+    onQrLoginPc: (() -> Unit)? = null,
     onUpdate: ((AppSettings) -> AppSettings) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -171,6 +184,43 @@ fun SettingsScreen(
             }
         }
 
+        if (isSignedIn && onQrLoginPc != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    onClick = onQrLoginPc,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.qrSignInTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = strings.qrSignInDesc,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = strings.qrScanBtn,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+
         // Appearance
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -180,80 +230,25 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(strings.themeStyle, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            AppThemeStyle.entries.forEachIndexed { idx, style ->
-                                SegmentedButton(
-                                    selected = settings.themeStyle == style.id,
-                                    onClick = { onUpdate { it.copy(themeStyle = style.id) } },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, AppThemeStyle.entries.size),
-                                ) {
-                                    Text(style.label, maxLines = 1)
-                                }
+                        Text(strings.accentColor, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(AccentPalette.entries, key = { it.id }) { p ->
+                                ColorSwatch(
+                                    color = p.primaryDark,
+                                    selected = settings.palette == p.id,
+                                    onClick = { onUpdate { it.copy(palette = p.id, dynamicColor = false) } },
+                                )
                             }
-                        }
-
-                        if (settings.themeStyle == AppThemeStyle.GRUVBOX.id) {
-                            Text(strings.gruvboxAccent, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(GruvboxAccent.entries, key = { it.id }) { g ->
-                                    ColorSwatch(
-                                        color = g.color,
-                                        selected = settings.gruvboxAccent == g.id,
-                                        onClick = { onUpdate { it.copy(gruvboxAccent = g.id) } },
-                                    )
-                                }
-                                item(key = "gruvbox_custom") {
-                                    CustomColorButton(
-                                        color = customColor,
-                                        selected = settings.gruvboxAccent == "custom",
-                                        contentDescription = strings.customColor,
-                                        onClick = { showCustomColorDialog = true },
-                                    )
-                                }
+                            item(key = "accent_custom") {
+                                CustomColorButton(
+                                    color = customColor,
+                                    selected = settings.palette == "custom",
+                                    contentDescription = strings.customColor,
+                                    onClick = { showCustomColorDialog = true },
+                                )
                             }
-                        } else {
-                            val dynamicActive =
-                                settings.themeStyle == AppThemeStyle.MD3.id &&
-                                    settings.dynamicColor &&
-                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                            Text(strings.accentColor, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.alpha(if (dynamicActive) 0.55f else 1f),
-                            ) {
-                                items(AccentPalette.entries, key = { it.id }) { p ->
-                                    ColorSwatch(
-                                        color = p.primaryDark,
-                                        selected = !dynamicActive && settings.palette == p.id,
-                                        onClick = { onUpdate { it.copy(palette = p.id, dynamicColor = false) } },
-                                    )
-                                }
-                                item(key = "md3_custom") {
-                                    CustomColorButton(
-                                        color = customColor,
-                                        selected = !dynamicActive && settings.palette == "custom",
-                                        contentDescription = strings.customColor,
-                                        onClick = { showCustomColorDialog = true },
-                                    )
-                                }
-                            }
-                        }
-
-                        if (settings.themeStyle == AppThemeStyle.MD3.id) {
-                            ToggleRow(
-                                title = strings.dynamicColor,
-                                desc = null,
-                                checked = settings.dynamicColor,
-                                enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                                onToggle = { onUpdate { it.copy(dynamicColor = !it.dynamicColor) } },
-                            )
-                            ToggleRow(
-                                title = strings.darkMode,
-                                desc = null,
-                                checked = settings.darkMode,
-                                onToggle = { onUpdate { it.copy(darkMode = !it.darkMode) } },
-                            )
                         }
                         ToggleRow(
                             title = strings.newDesign,
@@ -393,6 +388,258 @@ fun SettingsScreen(
             }
         }
 
+        // Equalizer & Audio FX
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionLabel(strings.settingsAudioEq)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ToggleRow(
+                            title = strings.eqTitle,
+                            desc = strings.eqDesc,
+                            checked = settings.eqEnabled,
+                            onToggle = { onUpdate { it.copy(eqEnabled = !it.eqEnabled) } },
+                        )
+                        if (settings.eqEnabled) {
+                            val builtInPresets = listOf(
+                                "default" to "Default",
+                                "bass" to "Bass Boost",
+                                "vocal" to "Vocal",
+                                "rock" to "Rock",
+                                "electronic" to "Electronic",
+                            )
+                            val activePresetId = if (settings.eqPreset == "flat") "default" else settings.eqPreset
+                            val activeCustom = settings.savedEqPresets.firstOrNull { it.id == activePresetId }
+                            val activeLabel = builtInPresets.firstOrNull { it.first == activePresetId }?.second
+                                ?: activeCustom?.name
+                                ?: if (activePresetId == "custom") "Custom" else "Default"
+
+                            var presetMenuOpen by remember { mutableStateOf(false) }
+                            var showSavePresetDialog by remember { mutableStateOf(false) }
+                            val curBands = if (activePresetId == "custom" || activeCustom != null) {
+                                settings.eqBands
+                            } else {
+                                presetCurveMb(activePresetId)
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    Surface(
+                                        onClick = { presetMenuOpen = true },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = activeLabel,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowDropDown,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    androidx.compose.material3.DropdownMenu(
+                                        expanded = presetMenuOpen,
+                                        onDismissRequest = { presetMenuOpen = false },
+                                    ) {
+                                        builtInPresets.forEach { (id, label) ->
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        label,
+                                                        color = if (activePresetId == id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    presetMenuOpen = false
+                                                    val curve = presetCurveMb(id)
+                                                    onUpdate { it.copy(eqPreset = id, eqBands = curve) }
+                                                },
+                                            )
+                                        }
+                                        if (settings.savedEqPresets.isNotEmpty()) {
+                                            androidx.compose.material3.HorizontalDivider()
+                                            settings.savedEqPresets.forEach { saved ->
+                                                androidx.compose.material3.DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            saved.name,
+                                                            color = if (activePresetId == saved.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        presetMenuOpen = false
+                                                        onUpdate {
+                                                            it.copy(
+                                                                eqPreset = saved.id,
+                                                                eqBands = saved.bands,
+                                                                bassBoostStrength = saved.bassBoost,
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    onClick = { showSavePresetDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(44.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = "Save preset",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                if (activeCustom != null) {
+                                    Surface(
+                                        onClick = {
+                                            onUpdate { cur ->
+                                                cur.copy(
+                                                    savedEqPresets = cur.savedEqPresets.filterNot { p -> p.id == activeCustom.id },
+                                                    eqPreset = "default",
+                                                    eqBands = listOf(0, 0, 0, 0, 0),
+                                                )
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(44.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Delete,
+                                                contentDescription = "Delete preset",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (showSavePresetDialog) {
+                                var presetName by remember { mutableStateOf("") }
+                                AlertDialog(
+                                    onDismissRequest = { showSavePresetDialog = false },
+                                    title = {
+                                        com.mmsalww.dev.betamusic.ui.components.ImmersiveDialogBarsEffect()
+                                        Text(if (settings.language.startsWith("ru")) "Сохранить пресет" else "Save preset")
+                                    },
+                                    text = {
+                                        OutlinedTextField(
+                                            value = presetName,
+                                            onValueChange = { presetName = it.take(32) },
+                                            singleLine = true,
+                                            placeholder = {
+                                                Text(if (settings.language.startsWith("ru")) "Название пресета" else "Preset name")
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            enabled = presetName.isNotBlank(),
+                                            onClick = {
+                                                val id = "user:${System.currentTimeMillis()}"
+                                                val clean = presetName.trim()
+                                                onUpdate { cur ->
+                                                    val newPreset = com.mmsalww.dev.betamusic.data.EqPreset(
+                                                        id = id,
+                                                        name = clean,
+                                                        bands = curBands.take(5).let { if (it.size == 5) it else listOf(0, 0, 0, 0, 0) },
+                                                        bassBoost = cur.bassBoostStrength,
+                                                    )
+                                                    cur.copy(
+                                                        savedEqPresets = cur.savedEqPresets + newPreset,
+                                                        eqPreset = id,
+                                                        eqBands = newPreset.bands,
+                                                    )
+                                                }
+                                                showSavePresetDialog = false
+                                            },
+                                        ) {
+                                            Text(strings.apply)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showSavePresetDialog = false }) {
+                                            Text(strings.cancel)
+                                        }
+                                    },
+                                )
+                            }
+
+                            EqualizerGraph(
+                                bandsMb = curBands,
+                                onBandsChange = { nextBands ->
+                                    onUpdate { it.copy(eqPreset = "custom", eqBands = nextBands) }
+                                },
+                            )
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(strings.bassBoost, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        "${settings.bassBoostStrength / 10}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Slider(
+                                    value = settings.bassBoostStrength.toFloat(),
+                                    valueRange = 0f..1000f,
+                                    onValueChange = { v ->
+                                        onUpdate { it.copy(bassBoostStrength = v.toInt()) }
+                                    },
+                                )
+                            }
+                        }
+                        ToggleRow(
+                            title = strings.loudnessNorm,
+                            desc = strings.loudnessNormDesc,
+                            checked = settings.loudnessNormEnabled,
+                            onToggle = { onUpdate { it.copy(loudnessNormEnabled = !it.loudnessNormEnabled) } },
+                        )
+                    }
+                }
+            }
+        }
+
         // Language
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -443,7 +690,10 @@ fun SettingsScreen(
     if (showSignOutConfirm) {
         AlertDialog(
             onDismissRequest = { showSignOutConfirm = false },
-            title = { Text(strings.signOutConfirmTitle) },
+            title = {
+                com.mmsalww.dev.betamusic.ui.components.ImmersiveDialogBarsEffect()
+                Text(strings.signOutConfirmTitle)
+            },
             text = { Text(strings.signOutConfirmDesc) },
             confirmButton = {
                 TextButton(
@@ -556,7 +806,10 @@ private fun CustomColorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(strings.customColor) },
+        title = {
+            com.mmsalww.dev.betamusic.ui.components.ImmersiveDialogBarsEffect()
+            Text(strings.customColor)
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
@@ -629,6 +882,183 @@ private fun CustomColorDialog(
             }
         },
     )
+}
+
+private fun presetCurveMb(preset: String): List<Int> = when (preset) {
+    "bass" -> listOf(850, 350, -200, 50, 200)
+    "vocal" -> listOf(-200, -100, 450, 400, 100)
+    "rock" -> listOf(450, 200, -150, 300, 500)
+    "electronic" -> listOf(650, 250, -180, 250, 600)
+    else -> listOf(0, 0, 0, 0, 0)
+}
+
+@Composable
+private fun EqualizerGraph(
+    bandsMb: List<Int>,
+    onBandsChange: (List<Int>) -> Unit,
+) {
+    val freqLabels = remember { listOf("60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz") }
+    val normalized = remember(bandsMb) {
+        if (bandsMb.size == 5) bandsMb else List(5) { bandsMb.getOrElse(it) { 0 } }
+    }
+    var draftBands by remember { mutableStateOf(normalized) }
+    var isDragging by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(normalized, isDragging) {
+        if (!isDragging) draftBands = normalized
+    }
+    val latestOnChange by androidx.compose.runtime.rememberUpdatedState(onBandsChange)
+    val lineColor = MaterialTheme.colorScheme.primary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val bgColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    val minMb = -1500f
+    val maxMb = 1500f
+    var activeBand by remember { mutableStateOf(-1) }
+
+    fun updateAt(pos: Offset, width: Float, height: Float, commit: Boolean) {
+        if (width <= 0f || height <= 0f) return
+        val padX = width * 0.08f
+        val spanX = (width - padX * 2f).coerceAtLeast(1f)
+        val padY = 18f
+        val spanY = (height - padY * 2f).coerceAtLeast(1f)
+        val idx = if (activeBand in 0..4) {
+            activeBand
+        } else {
+            ((pos.x - padX) / spanX * 4f).let { kotlin.math.round(it).toInt().coerceIn(0, 4) }
+        }
+        val frac = (1f - ((pos.y - padY) / spanY)).coerceIn(0f, 1f)
+        val mb = (minMb + frac * (maxMb - minMb)).toInt().coerceIn(-1500, 1500)
+        val next = draftBands.toMutableList()
+        next[idx] = mb
+        draftBands = next
+        val curCfg = com.mmsalww.dev.betamusic.playback.AudioFxBridge.config
+        com.mmsalww.dev.betamusic.playback.AudioFxBridge.update(
+            curCfg.copy(preset = "custom", bandsMb = next),
+        )
+        if (commit) {
+            latestOnChange(next)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(148.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(bgColor)
+                .border(1.dp, gridColor, RoundedCornerShape(14.dp)),
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            isDragging = true
+                            val padX = size.width * 0.08f
+                            val spanX = (size.width - padX * 2f).coerceAtLeast(1f)
+                            activeBand = kotlin.math.round((down.position.x - padX) / spanX * 4f).toInt().coerceIn(0, 4)
+                            updateAt(down.position, size.width.toFloat(), size.height.toFloat(), commit = false)
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    if (!change.pressed) {
+                                        change.consume()
+                                        break
+                                    }
+                                    change.consume()
+                                    updateAt(change.position, size.width.toFloat(), size.height.toFloat(), commit = false)
+                                }
+                            } finally {
+                                isDragging = false
+                                activeBand = -1
+                                latestOnChange(draftBands)
+                            }
+                        }
+                    },
+            ) {
+                val padX = size.width * 0.08f
+                val spanX = (size.width - padX * 2f).coerceAtLeast(1f)
+                val padY = 18f
+                val spanY = (size.height - padY * 2f).coerceAtLeast(1f)
+
+                // Horizontal grid lines (+15, 0, -15 dB)
+                for (step in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+                    val y = padY + step * spanY
+                    drawLine(
+                        color = if (step == 0.5f) gridColor.copy(alpha = 0.85f) else gridColor.copy(alpha = 0.35f),
+                        start = Offset(padX, y),
+                        end = Offset(size.width - padX, y),
+                        strokeWidth = if (step == 0.5f) 2f else 1f,
+                    )
+                }
+
+                val pts = draftBands.mapIndexed { i, mb ->
+                    val x = padX + (i / 4f) * spanX
+                    val frac = ((mb - minMb) / (maxMb - minMb)).coerceIn(0f, 1f)
+                    val y = padY + (1f - frac) * spanY
+                    Offset(x, y)
+                }
+
+                val linePath = Path().apply {
+                    moveTo(pts.first().x, pts.first().y)
+                    for (i in 0 until pts.lastIndex) {
+                        val p0 = pts[i]
+                        val p1 = pts[i + 1]
+                        val cx = (p0.x + p1.x) / 2f
+                        cubicTo(cx, p0.y, cx, p1.y, p1.x, p1.y)
+                    }
+                }
+                val fillPath = Path().apply {
+                    addPath(linePath)
+                    lineTo(pts.last().x, size.height)
+                    lineTo(pts.first().x, size.height)
+                    close()
+                }
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(lineColor.copy(alpha = 0.26f), Color.Transparent),
+                    ),
+                )
+                drawPath(
+                    path = linePath,
+                    color = lineColor,
+                    style = Stroke(width = 4.5f, cap = StrokeCap.Round),
+                )
+                pts.forEach { p ->
+                    drawCircle(color = bgColor, radius = 11f, center = p)
+                    drawCircle(color = lineColor, radius = 7.5f, center = p)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            draftBands.forEachIndexed { idx, mb ->
+                val db = kotlin.math.round(mb / 100f).toInt()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (db > 0) "+${db}dB" else "${db}dB",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (db != 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = freqLabels[idx],
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

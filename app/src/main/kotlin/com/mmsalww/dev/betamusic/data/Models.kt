@@ -59,9 +59,58 @@ data class AlbumPage(
     val tracks: List<Track> = emptyList(),
 )
 
+data class AlbumSearchResult(
+    val browseId: String,
+    val title: String,
+    val subtitle: String = "",
+    val artworkUrl: String = "",
+)
+
+data class RemotePlaylist(
+    val playlistId: String,
+    val title: String,
+    val subtitle: String = "",
+    val artworkUrl: String = "",
+)
+
+@Serializable
+data class LocalPlaylist(
+    val id: String,
+    val name: String,
+    val tracks: List<Track> = emptyList(),
+    val createdAtMs: Long = 0L,
+)
+
+data class DownloadedTrack(
+    val videoId: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val fileUri: String,
+    val fileName: String,
+    val sizeBytes: Long = 0L,
+    val durationMs: Long = 0L,
+    val addedAtMs: Long = 0L,
+) {
+    fun toTrack(): Track = Track(
+        videoId = videoId.ifBlank { "local:$fileName" },
+        title = title,
+        artist = artist,
+        album = album,
+        durationText = if (durationMs > 0L) {
+            val totalSec = durationMs / 1000L
+            val m = totalSec / 60L
+            val s = totalSec % 60L
+            "%d:%02d".format(java.util.Locale.ROOT, m, s)
+        } else "",
+    )
+}
+
 data class SearchResults(
     val artists: List<ArtistResult> = emptyList(),
     val tracks: List<Track> = emptyList(),
+    val albums: List<AlbumSearchResult> = emptyList(),
+    val playlists: List<RemotePlaylist> = emptyList(),
 )
 
 data class AccountInfo(
@@ -81,6 +130,13 @@ data class SponsorSegment(
     val category: String,
 )
 
+data class EqPreset(
+    val id: String,
+    val name: String,
+    val bands: List<Int>,
+    val bassBoost: Int = 0,
+)
+
 data class AppSettings(
     val themeStyle: String = "md3",
     val palette: String = "lavender",
@@ -97,5 +153,11 @@ data class AppSettings(
     val hideMixes: Boolean = false,
     val hideVideos: Boolean = true,
     val newDesign: Boolean = true,
-    val uncutEnabled: Boolean = false,
+    val uncutEnabled: Boolean = true,
+    val eqEnabled: Boolean = false,
+    val eqPreset: String = "default",
+    val eqBands: List<Int> = listOf(0, 0, 0, 0, 0),
+    val savedEqPresets: List<EqPreset> = emptyList(),
+    val bassBoostStrength: Int = 0,
+    val loudnessNormEnabled: Boolean = false,
 )

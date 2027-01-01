@@ -14,12 +14,21 @@ import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -31,12 +40,30 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.File
 
+object StreamHeadersRegistry {
+    private const val MAX_ENTRIES = 64
+    private val userAgents = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun register(uri: String, userAgent: String) {
+        if (uri.isNotBlank() && userAgent.isNotBlank()) {
+            userAgents[uri] = userAgent
+        }
+    }
+
+    @Synchronized
+    fun getUserAgent(uri: String): String? = userAgents[uri]
+}
+
 @OptIn(UnstableApi::class)
 class MusicService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var exoPlayer: ExoPlayer? = null
     private var webBridgePlayer: WebBridgePlayer? = null
     private var audioCache: SimpleCache? = null
+    private val audioFx = AudioFxManager()
     private var lastLiked: Boolean = false
 
     companion object {
@@ -62,22 +89,71 @@ class MusicService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
+        val defaultUserAgent =
+            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            .setUserAgent(defaultUserAgent)
             .setAllowCrossProtocolRedirects(false)
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(10_000)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
+
+        val resolvingFactory = ResolvingDataSource.Factory(httpFactory) { dataSpec ->
+            val ua = StreamHeadersRegistry.getUserAgent(dataSpec.uri.toString())
+            if (ua != null) {
+                dataSpec.buildUpon()
+                    .setHttpRequestHeaders(dataSpec.httpRequestHeaders + ("User-Agent" to ua))
+                    .build()
+            } else {
+                dataSpec
+            }
+        }
 
         val cache = getOrCreateCache(this)
         audioCache = cache
 
+        val localDataSourceFactory = DefaultDataSource.Factory(this, resolvingFactory)
         val cacheFactory = CacheDataSource.Factory()
             .setCache(cache)
-            .setUpstreamDataSourceFactory(httpFactory)
+            .setUpstreamDataSourceFactory(resolvingFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
+        // Route local content:// and file:// downloads directly to DefaultDataSource
+        // (bypasses SimpleCache: zero disk duplication, zero cache-key collision with YT streams)
+        val routingFactory = DataSource.Factory {
+            RoutingLocalOrCacheDataSource(
+                localDelegate = localDataSourceFactory.createDataSource(),
+                networkDelegate = cacheFactory.createDataSource(),
+            )
+        }
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000, // minBufferMs
+                60_000, // maxBufferMs
+                1_500,  // bufferForPlaybackMs
+                3_000,  // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
+
+        val loadErrorPolicy = object : DefaultLoadErrorHandlingPolicy() {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val cause = loadErrorInfo.exception
+                if (cause is HttpDataSource.InvalidResponseCodeException) {
+                    val code = cause.responseCode
+                    if (code == 403 || code == 404 || code == 410) {
+                        return C.TIME_UNSET // Fail fast instead of wasting ~8-10s retrying HTTP 403
+                    }
+                }
+                return super.getRetryDelayMsFor(loadErrorInfo)
+            }
+        }
+
         val exo = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(routingFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorPolicy),
+            )
+            .setLoadControl(loadControl)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -85,8 +161,27 @@ class MusicService : MediaSessionService() {
                     .build(),
                 true,
             )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        exo.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                audioFx.attachSession(audioSessionId, AudioFxBridge.config)
+            }
+        })
+        if (exo.audioSessionId > 0) {
+            audioFx.attachSession(exo.audioSessionId, AudioFxBridge.config)
+        }
+        AudioFxBridge.onConfigUpdated = { cfg ->
+            val run = {
+                if (exoPlayer != null) {
+                    exoPlayer?.audioSessionId?.takeIf { it > 0 }?.let { sid ->
+                        audioFx.attachSession(sid, cfg)
+                    } ?: audioFx.applyConfig(cfg)
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) run() else android.os.Handler(Looper.getMainLooper()).post(run)
+        }
         exoPlayer = exo
 
         val bridge = WebBridgePlayer(Looper.getMainLooper())
@@ -155,6 +250,12 @@ class MusicService : MediaSessionService() {
                     if (snap.active && snap.track != null) {
                         bridge.updateSnapshot(snap)
                         if (s.player !== bridge) {
+                            // Synchronously silence & clear ExoPlayer before handing session to WebBridgePlayer
+                            exoPlayer?.let { p ->
+                                p.pause()
+                                p.stop()
+                                p.clearMediaItems()
+                            }
                             s.player = bridge
                             playerSwapped = true
                         }
@@ -196,6 +297,8 @@ class MusicService : MediaSessionService() {
 
     override fun onDestroy() {
         WebMediaBridge.onStateUpdated = null
+        AudioFxBridge.onConfigUpdated = null
+        audioFx.release()
         mediaSession?.release()
         mediaSession = null
         exoPlayer?.release()
@@ -203,6 +306,41 @@ class MusicService : MediaSessionService() {
         webBridgePlayer = null
         audioCache = null
         super.onDestroy()
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class RoutingLocalOrCacheDataSource(
+    private val localDelegate: DataSource,
+    private val networkDelegate: DataSource,
+) : DataSource {
+    private var active: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        localDelegate.addTransferListener(transferListener)
+        networkDelegate.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val scheme = dataSpec.uri.scheme?.lowercase()
+        val chosen = if (scheme == "content" || scheme == "file") localDelegate else networkDelegate
+        active = chosen
+        return chosen.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        return active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    }
+
+    override fun getUri(): Uri? = active?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        active?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        val cur = active
+        active = null
+        cur?.close()
     }
 }
 

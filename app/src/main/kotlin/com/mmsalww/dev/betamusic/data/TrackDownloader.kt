@@ -39,7 +39,6 @@ object TrackDownloader {
     private const val IO_BUFFER_SIZE = 16 * 1024
     private const val FOLDER_NAME = "Beta Music"
     private val APP_UA = "BetaMusicAndroid/${BuildConfig.VERSION_NAME}"
-    private const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
     private val ALLOWED_REPLACEMENT_HOSTS = setOf("raw.githubusercontent.com")
     private val ALLOWED_ARTWORK_HOSTS = setOf(
@@ -48,6 +47,7 @@ object TrackDownloader {
         "i9.ytimg.com",
         "yt3.ggpht.com",
         "yt3.googleusercontent.com",
+        "cdn-images.dzcdn.net",
     )
     private val googleWhRegex = Regex("""=w\d+-h\d+""")
     private val googleSRegex = Regex("""=s\d+""")
@@ -334,6 +334,7 @@ object TrackDownloader {
 
     private fun saveToMediaStore(
         context: Context,
+        videoId: String,
         displayName: String,
         mimeType: String,
         writeBody: (OutputStream) -> Unit,
@@ -366,6 +367,7 @@ object TrackDownloader {
                         )
                     }
                 }
+                DownloadedLibrary.register(context, videoId, uri.toString(), displayName)
                 return displayName
             } catch (e: Throwable) {
                 runCatching { resolver.delete(uri, null, null) }
@@ -397,6 +399,7 @@ object TrackDownloader {
                     arrayOf(mimeType),
                     null,
                 )
+                DownloadedLibrary.register(context, videoId, android.net.Uri.fromFile(outFile).toString(), outFile.name)
                 return outFile.name
             } catch (e: Throwable) {
                 runCatching { partFile.delete() }
@@ -586,12 +589,14 @@ object TrackDownloader {
         }
         val tmpFile = File.createTempFile("bm_dl_", ".tmp", tmpDir)
         try {
-            val uncutUrl = if (uncutEnabled) {
-                UncutClient.findUrl(context, track.artist, track.title)
+            val isRemoved = UncutClient.isRemovedTrackId(track.videoId)
+            val uncutUrl = if (isRemoved || uncutEnabled) {
+                UncutClient.findUrl(context, track)
             } else {
                 null
             }
             val isUncut = !uncutUrl.isNullOrBlank() && isAllowedHost(uncutUrl, ALLOWED_REPLACEMENT_HOSTS)
+            if (isRemoved && !isUncut) error("stream_unavailable")
             onState(TrackDownloadState.Downloading(0, isUncut))
 
             val base = sanitizeFileName(
@@ -608,24 +613,39 @@ object TrackDownloader {
                     val cover = fetchCoverArt(track.artworkUrl)
                     val (cleanStart, cleanEnd) = computeId3Bounds(tmpFile)
                     val id3 = buildId3v23Tag(track.title, track.artist, track.album, cover)
-                    saveToMediaStore(context, "$base.mp3", "audio/mpeg") { out ->
+                    saveToMediaStore(context, track.videoId, "$base.mp3", "audio/mpeg") { out ->
                         out.write(id3)
                         streamFileRange(tmpFile, cleanStart, cleanEnd, out)
                     }
                 } else {
-                    saveToMediaStore(context, "$base.${fmt.extension}", fmt.mimeType) { out ->
+                    saveToMediaStore(context, track.videoId, "$base.${fmt.extension}", fmt.mimeType) { out ->
                         streamFileRange(tmpFile, 0L, tmpFile.length(), out)
                     }
                 }
             } else {
-                val streamUrl = InnerTubeClient.resolveAudioStreamUrl(track.videoId, cookie)
-                    ?: error("stream_unavailable")
-                val mime = downloadChunkedToFile(streamUrl, IOS_UA, tmpFile) { pct ->
-                    onState(TrackDownloadState.Downloading(pct, false))
+                val candidates = InnerTubeClient.resolveAudioStreamCandidates(track.videoId, cookie)
+                if (candidates.isEmpty()) error("stream_unavailable")
+                var lastErr: Throwable? = null
+                var mime: String? = null
+                for (cand in candidates) {
+                    try {
+                        mime = downloadChunkedToFile(cand.url, cand.userAgent, tmpFile) { pct ->
+                            onState(TrackDownloadState.Downloading(pct, false))
+                        }
+                        lastErr = null
+                        break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Throwable) {
+                        lastErr = err
+                    }
+                }
+                if (lastErr != null || mime == null) {
+                    throw lastErr ?: IllegalStateException("stream_unavailable")
                 }
                 val header = readHeaderBytes(tmpFile, 16)
                 val detected = detectAudioFormat(header, mime)
-                saveToMediaStore(context, "$base.${detected.extension}", detected.mimeType) { out ->
+                saveToMediaStore(context, track.videoId, "$base.${detected.extension}", detected.mimeType) { out ->
                     streamFileRange(tmpFile, 0L, tmpFile.length(), out)
                 }
             }

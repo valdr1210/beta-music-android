@@ -14,6 +14,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,12 +27,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,9 +63,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,9 +83,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import com.mmsalww.dev.betamusic.data.QrAuthClient
+import kotlinx.coroutines.launch
 import com.mmsalww.dev.betamusic.data.Track
 import com.mmsalww.dev.betamusic.playback.PlayerController
+import com.mmsalww.dev.betamusic.ui.components.ImmersiveDialogBarsEffect
+import com.mmsalww.dev.betamusic.ui.components.LocalOnTrackLongPress
+import com.mmsalww.dev.betamusic.ui.components.LocalUncutEnabled
 import com.mmsalww.dev.betamusic.ui.components.MiniPlayerBar
+import com.mmsalww.dev.betamusic.ui.components.applyImmersiveBars
+import com.mmsalww.dev.betamusic.ui.screens.TrackActionSheet
 import com.mmsalww.dev.betamusic.ui.i18n.AppLanguage
 import com.mmsalww.dev.betamusic.ui.i18n.UiStrings
 import com.mmsalww.dev.betamusic.ui.i18n.stringsFor
@@ -129,9 +154,151 @@ class MainActivity : ComponentActivity() {
         viewModel.downloadTrack(track, cookie)
     }
 
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val lang = AppLanguage.fromCode(viewModel.settingsStore.settings.value.language)
+        val s = stringsFor(lang)
+        if (granted) {
+            openQrScannerUi(s.qrScanPrompt)
+        } else {
+            val isRu = lang == AppLanguage.RU
+            android.widget.Toast.makeText(
+                this,
+                if (isRu) "Нужно разрешение на камеру для сканирования QR" else "Camera permission is required to scan QR codes",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    private val qrScanLauncher = registerForActivityResult(ScanContract()) { result ->
+        val raw = result.contents ?: return@registerForActivityResult
+        val cookie = viewModel.settingsStore.authCookie.value
+        val isRu = AppLanguage.fromCode(viewModel.settingsStore.settings.value.language) == AppLanguage.RU
+        if (cookie.isNullOrBlank()) {
+            android.widget.Toast.makeText(
+                this,
+                if (isRu) "Сначала войдите в аккаунт" else "Sign in first",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return@registerForActivityResult
+        }
+        lifecycleScope.launch {
+            val res = QrAuthClient.sendAuthToPc(raw, cookie)
+            if (res.isFailure) {
+                val err = res.exceptionOrNull()?.message ?: "error"
+                val msg = if (isRu) "Ошибка QR-входа: $err" else "QR login failed: $err"
+                android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun openQrScannerUi(prompt: String) {
+        val options = ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt(prompt)
+            setBeepEnabled(false)
+            setOrientationLocked(true)
+        }
+        qrScanLauncher.launch(options)
+    }
+
+    internal fun launchQrLoginScanner(cookie: String?, prompt: String, isRu: Boolean) {
+        if (cookie.isNullOrBlank()) {
+            android.widget.Toast.makeText(
+                this,
+                if (isRu) "Сначала войдите в аккаунт" else "Sign in first",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            android.widget.Toast.makeText(
+                this,
+                if (isRu) "На устройстве нет камеры" else "No camera available on this device",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        openQrScannerUi(prompt)
+    }
+
+    private fun handleDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        val host = data.host?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val videoId = when {
+            host == "youtu.be" -> data.lastPathSegment
+            host.endsWith("youtube.com") -> data.getQueryParameter("v")
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+        val playlistId = if (host.endsWith("youtube.com")) {
+            data.getQueryParameter("list")?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        if (videoId != null || playlistId != null) {
+            val lang = com.mmsalww.dev.betamusic.ui.i18n.AppLanguage.fromCode(viewModel.settingsStore.settings.value.language)
+            val hl = lang.code.substringBefore("_")
+            val gl = lang.code.substringAfter("_", "RU")
+            viewModel.openDeepLink(
+                videoId = videoId,
+                playlistId = playlistId,
+                hl = hl,
+                gl = gl,
+                cookie = viewModel.settingsStore.authCookie.value,
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
+    private fun applyImmersiveSystemBars(hideStatus: Boolean = false) {
+        applyImmersiveBars(window, window.decorView, hideStatus = hideStatus)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val isTablet = resources.configuration.screenWidthDp >= 840
+        val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !isTablet
+        applyImmersiveSystemBars(hideStatus = isLandscape)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            val isTablet = resources.configuration.screenWidthDp >= 840
+            val isLandscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !isTablet
+            applyImmersiveSystemBars(hideStatus = isLandscape)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.mmsalww.dev.betamusic.data.AppLog.init(applicationContext)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.attributes.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        applyImmersiveSystemBars(
+            hideStatus = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE &&
+                resources.configuration.screenWidthDp < 840,
+        )
+        handleDeepLink(intent)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -172,6 +339,41 @@ private fun BetterMusicApp(
     val authCookie by settingsStore.authCookie.collectAsStateWithLifecycle()
     val authLoaded by settingsStore.authLoaded.collectAsStateWithLifecycle()
     val accountInfo by settingsStore.accountInfo.collectAsStateWithLifecycle()
+    val localPlaylists by settingsStore.localPlaylists.collectAsStateWithLifecycle()
+    val searchHistory by settingsStore.searchHistory.collectAsStateWithLifecycle()
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isTablet = configuration.screenWidthDp >= 840
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !isTablet
+    val view = androidx.compose.ui.platform.LocalView.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    var longPressedTrack by remember { mutableStateOf<Track?>(null) }
+
+    LaunchedEffect(
+        isLandscape,
+        imeVisible,
+        ui.activeTab,
+        ui.showNowPlaying,
+        ui.showLogin,
+        longPressedTrack != null,
+        ui.selectedArtist != null,
+        ui.selectedAlbum != null,
+        ui.artistPickerChoices.isNotEmpty(),
+    ) {
+        if (!imeVisible) {
+            val window = (view.context as? android.app.Activity)?.window ?: return@LaunchedEffect
+            applyImmersiveBars(window, view, hideStatus = isLandscape)
+            kotlinx.coroutines.delay(250)
+            applyImmersiveBars(window, view, hideStatus = isLandscape)
+        }
+    }
+
+    val appCtx = LocalContext.current
+    LaunchedEffect(settings.uncutEnabled) {
+        if (settings.uncutEnabled) {
+            com.mmsalww.dev.betamusic.data.UncutClient.prewarm(appCtx)
+        }
+    }
 
     val currentVideoId by remember(playerController) {
         playerController.state.map { it.currentTrack?.videoId }.distinctUntilChanged()
@@ -218,6 +420,18 @@ private fun BetterMusicApp(
         )
     }
 
+    LaunchedEffect(settings.eqEnabled, settings.eqPreset, settings.eqBands, settings.bassBoostStrength, settings.loudnessNormEnabled) {
+        com.mmsalww.dev.betamusic.playback.AudioFxBridge.update(
+            com.mmsalww.dev.betamusic.playback.AudioFxConfig(
+                eqEnabled = settings.eqEnabled,
+                preset = settings.eqPreset,
+                bandsMb = settings.eqBands,
+                bassBoostStrength = settings.bassBoostStrength,
+                loudnessNormEnabled = settings.loudnessNormEnabled,
+            ),
+        )
+    }
+
     BackHandler(enabled = ui.selectedAlbum != null || ui.selectedArtist != null) {
         keyboardController?.hide()
         focusManager.clearFocus()
@@ -254,7 +468,7 @@ private fun BetterMusicApp(
 
     LaunchedEffect(currentVideoId, likedIds) {
         val isLiked = currentVideoId != null && currentVideoId in likedIds
-        playerController.updateLikeState(isLiked) { viewModel.toggleLikeSafe(it) }
+        playerController.updateLikeState(isLiked) { viewModel.toggleLikeSafe(it, hl = hl, gl = gl, cookie = authCookie) }
     }
 
     // Auto-reset mix state if the user plays a track outside the current mix queue
@@ -301,50 +515,12 @@ private fun BetterMusicApp(
         darkTheme = settings.darkMode,
         dynamicColor = settings.dynamicColor,
     ) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-                Column {
-                    MiniPlayerBarHost(
-                        strings = strings,
-                        playerController = playerController,
-                        onExpand = { viewModel.setShowNowPlaying(true) },
-                    )
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-                        NavigationBarItem(
-                            selected = ui.activeTab == 0 && ui.selectedArtist == null && ui.selectedAlbum == null,
-                            onClick = { viewModel.setActiveTab(0) },
-                            icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                            label = { Text(strings.tabHome, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                        NavigationBarItem(
-                            selected = ui.activeTab == 1 && ui.selectedArtist == null && ui.selectedAlbum == null,
-                            onClick = { viewModel.setActiveTab(1) },
-                            icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            label = { Text(strings.tabSearch, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                        NavigationBarItem(
-                            selected = ui.activeTab == 2 && ui.selectedArtist == null && ui.selectedAlbum == null,
-                            onClick = { viewModel.setActiveTab(2) },
-                            icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
-                            label = { Text(strings.tabLibrary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                        NavigationBarItem(
-                            selected = ui.activeTab == 3 && ui.selectedArtist == null && ui.selectedAlbum == null,
-                            onClick = { viewModel.setActiveTab(3) },
-                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                            label = { Text(strings.tabSettings, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                    }
-                }
-            },
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
+        CompositionLocalProvider(
+            LocalUncutEnabled provides settings.uncutEnabled,
+            LocalOnTrackLongPress provides { track -> longPressedTrack = track },
+        ) {
+        val mainContent: @Composable () -> Unit = {
+            Box(modifier = Modifier.fillMaxSize()) {
                 when (ui.activeTab) {
                     0 -> HomeScreen(
                         strings = strings,
@@ -384,35 +560,89 @@ private fun BetterMusicApp(
                     1 -> SearchScreen(
                         strings = strings,
                         query = ui.searchQuery,
+                        activeFilter = ui.searchFilter,
+                        suggestions = ui.searchSuggestions,
+                        searchHistory = searchHistory,
                         results = ui.searchResults,
                         isLoading = ui.searchLoading,
                         currentVideoId = currentVideoId,
                         likedIds = likedIds,
-                        onQueryChange = { viewModel.setSearchQuery(it) },
+                        onQueryChange = {
+                            viewModel.setSearchQuery(it)
+                            viewModel.fetchSearchSuggestions(it, hl = hl, gl = gl, cookie = authCookie)
+                        },
+                        onFilterChange = { viewModel.setSearchFilter(it, hl = hl, gl = gl, cookie = authCookie) },
+                        onSuggestionClick = { s ->
+                            viewModel.setSearchQuery(s)
+                            viewModel.runSearch(s, hl = hl, gl = gl, cookie = authCookie)
+                        },
+                        onRemoveHistory = { settingsStore.removeSearchQuery(it) },
+                        onClearHistory = { settingsStore.clearSearchHistory() },
                         onSearch = { viewModel.runSearch(ui.searchQuery, hl = hl, gl = gl, cookie = authCookie) },
                         onArtistClick = { artist -> viewModel.openArtist(artist, hl = hl, gl = gl, cookie = authCookie) },
+                        onAlbumClick = { album ->
+                            viewModel.openAlbum(
+                                com.mmsalww.dev.betamusic.data.ArtistShelfItem(
+                                    id = album.browseId,
+                                    title = album.title,
+                                    subtitle = album.subtitle,
+                                    artworkUrl = album.artworkUrl,
+                                    browseId = album.browseId,
+                                ),
+                                hl = hl,
+                                gl = gl,
+                                cookie = authCookie,
+                            )
+                        },
+                        onPlaylistClick = { pl -> viewModel.openPlaylist(pl, hl = hl, gl = gl, cookie = authCookie) },
                         onPlayTrack = { track, queue ->
                             viewModel.resetMix()
                             playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
                         },
-                        onToggleLike = { viewModel.toggleLikeSafe(it) },
+                        onToggleLike = { viewModel.toggleLikeSafe(it, hl = hl, gl = gl, cookie = authCookie) },
                     )
                     2 -> LibraryScreen(
                         strings = strings,
                         likedTracks = allLikedTracks,
+                        downloadedTracks = ui.downloadedTracks,
+                        downloadsLoading = ui.downloadsLoading,
+                        localPlaylists = localPlaylists,
+                        remotePlaylists = ui.remotePlaylists,
+                        isSignedIn = isSignedIn,
                         currentVideoId = currentVideoId,
                         onPlayTrack = { track, queue ->
                             viewModel.resetMix()
                             playerController.playTrack(track, queue) { settingsStore.recordHistory(it) }
                         },
-                        onToggleLike = { viewModel.toggleLikeSafe(it) },
+                        onToggleLike = { viewModel.toggleLikeSafe(it, hl = hl, gl = gl, cookie = authCookie) },
+                        onRefreshDownloads = { viewModel.refreshDownloads() },
+                        onDeleteDownload = { viewModel.deleteDownload(it) },
+                        onCreateLocalPlaylist = { settingsStore.createPlaylist(it) },
+                        onRenameLocalPlaylist = { id, name -> settingsStore.renamePlaylist(id, name) },
+                        onDeleteLocalPlaylist = { settingsStore.deletePlaylist(it) },
+                        onRemoveFromLocalPlaylist = { plId, vid -> settingsStore.removeTrackFromLocalPlaylist(plId, vid) },
+                        onMoveInLocalPlaylist = { plId, from, to -> settingsStore.moveTrackInLocalPlaylist(plId, from, to) },
+                        onExportPlaylistsJson = { settingsStore.exportLocalPlaylistsJson() },
+                        onImportPlaylistsJson = { settingsStore.importLocalPlaylistsJson(it) },
+                        onCreateRemotePlaylist = { name -> viewModel.createRemotePlaylist(name, hl = hl, gl = gl, cookie = authCookie) },
+                        onDeleteRemotePlaylist = { pid -> viewModel.deleteRemotePlaylist(pid, hl = hl, gl = gl, cookie = authCookie) },
+                        onOpenRemotePlaylist = { pl -> viewModel.openPlaylist(pl, hl = hl, gl = gl, cookie = authCookie) },
                     )
-                    3 -> SettingsScreen(
+                    3 -> {
+                        val qrCtx = LocalContext.current
+                        SettingsScreen(
                         strings = strings,
                         settings = settings,
                         isSignedIn = isSignedIn,
                         accountInfo = accountInfo,
                         onOpenLogin = { viewModel.setShowLogin(true) },
+                        onQrLoginPc = {
+                            (qrCtx as? MainActivity)?.launchQrLoginScanner(
+                                authCookie,
+                                strings.qrScanPrompt,
+                                language == AppLanguage.RU,
+                            )
+                        },
                         onSignOut = {
                             viewModel.resetMix()
                             playerController.onSignOut()
@@ -423,7 +653,8 @@ private fun BetterMusicApp(
                             android.webkit.WebStorage.getInstance().deleteAllData()
                         },
                         onUpdate = { settingsStore.update(it) },
-                    )
+                        )
+                    }
                 }
 
                 ui.selectedArtist?.let { artist ->
@@ -545,6 +776,168 @@ private fun BetterMusicApp(
             }
         }
 
+        Box(modifier = Modifier.fillMaxSize()) {
+        if (isTablet) {
+            val playback by playerController.state.collectAsStateWithLifecycle()
+            com.mmsalww.dev.betamusic.ui.screens.TabletDesktopScaffold(
+                strings = strings,
+                activeTab = ui.activeTab,
+                searchQuery = ui.searchQuery,
+                isSignedIn = isSignedIn,
+                accountInfo = accountInfo,
+                localPlaylists = localPlaylists,
+                remotePlaylists = ui.remotePlaylists,
+                playback = playback,
+                isLiked = currentVideoId != null && currentVideoId in likedIds,
+                onSelectTab = { viewModel.setActiveTab(it) },
+                onSearchQueryChange = {
+                    viewModel.setSearchQuery(it)
+                    viewModel.fetchSearchSuggestions(it, hl = hl, gl = gl, cookie = authCookie)
+                },
+                onSearchSubmit = { viewModel.runSearch(ui.searchQuery, hl = hl, gl = gl, cookie = authCookie) },
+                onOpenAccount = { if (isSignedIn) viewModel.setActiveTab(3) else viewModel.setShowLogin(true) },
+                onOpenRemotePlaylist = { pl -> viewModel.openPlaylist(pl, hl = hl, gl = gl, cookie = authCookie) },
+                onTogglePlay = { playerController.togglePlayPause() },
+                onPrev = { playerController.skipPrevious() },
+                onNext = { playerController.skipNext() },
+                onSeek = { playerController.seekTo(it) },
+                onToggleLike = { viewModel.toggleLikeSafe(it, hl = hl, gl = gl, cookie = authCookie) },
+                onDislike = { viewModel.dislikeTrack(it, hl = hl, gl = gl, cookie = authCookie) },
+                onDownload = { tr -> onRequestDownload(tr, authCookie, strings.storagePermissionNeeded) },
+                onExpandNowPlaying = { viewModel.setShowNowPlaying(true) },
+                content = mainContent,
+            )
+        } else {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                containerColor = MaterialTheme.colorScheme.background,
+                bottomBar = {
+                    Column {
+                        MiniPlayerBarHost(
+                            strings = strings,
+                            playerController = playerController,
+                            onExpand = { viewModel.setShowNowPlaying(true) },
+                        )
+                        if (isLandscape) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    val navItems = listOf(
+                                        Triple(0, Icons.Rounded.Home, strings.tabHome),
+                                        Triple(1, Icons.Rounded.Search, strings.tabSearch),
+                                        Triple(2, Icons.Rounded.LibraryMusic, strings.tabLibrary),
+                                        Triple(3, Icons.Rounded.Settings, strings.tabSettings),
+                                    )
+                                    navItems.forEach { (idx, icon, label) ->
+                                        val selected = ui.activeTab == idx && ui.selectedArtist == null && ui.selectedAlbum == null
+                                        Surface(
+                                            selected = selected,
+                                            onClick = { viewModel.setActiveTab(idx) },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = label,
+                                                    tint = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                NavigationBarItem(
+                                    selected = ui.activeTab == 0 && ui.selectedArtist == null && ui.selectedAlbum == null,
+                                    onClick = { viewModel.setActiveTab(0) },
+                                    icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                                    label = { Text(strings.tabHome, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                )
+                                NavigationBarItem(
+                                    selected = ui.activeTab == 1 && ui.selectedArtist == null && ui.selectedAlbum == null,
+                                    onClick = { viewModel.setActiveTab(1) },
+                                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                    label = { Text(strings.tabSearch, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                )
+                                NavigationBarItem(
+                                    selected = ui.activeTab == 2 && ui.selectedArtist == null && ui.selectedAlbum == null,
+                                    onClick = { viewModel.setActiveTab(2) },
+                                    icon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null) },
+                                    label = { Text(strings.tabLibrary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                )
+                                NavigationBarItem(
+                                    selected = ui.activeTab == 3 && ui.selectedArtist == null && ui.selectedAlbum == null,
+                                    onClick = { viewModel.setActiveTab(3) },
+                                    icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                                    label = { Text(strings.tabSettings, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                )
+                            }
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    mainContent()
+                }
+            }
+        }
+
+        // In-window fullscreen NowPlaying overlay so system bars stay hidden cleanly across all screens
+        AnimatedVisibility(
+            visible = ui.showNowPlaying && currentVideoId != null,
+            enter = slideInVertically(animationSpec = tween(240)) { it },
+            exit = slideOutVertically(animationSpec = tween(200)) { it },
+        ) {
+            NowPlayingSheetHost(
+                strings = strings,
+                playerController = playerController,
+                likedIds = likedIds,
+                targetLanguage = hl,
+                localPlaylists = localPlaylists,
+                remotePlaylists = ui.remotePlaylists,
+                onDismiss = { viewModel.setShowNowPlaying(false) },
+                onToggleLike = { viewModel.toggleLikeSafe(it, hl = hl, gl = gl, cookie = authCookie) },
+                onDislike = { viewModel.dislikeTrack(it, hl = hl, gl = gl, cookie = authCookie) },
+                onAddToLocalPlaylist = { plId, tr -> settingsStore.addTrackToLocalPlaylist(plId, tr) },
+                onAddToRemotePlaylist = { plId, tr -> viewModel.addTrackToRemotePlaylist(plId, tr.videoId, hl = hl, gl = gl, cookie = authCookie) },
+                onArtistClick = { name, track -> viewModel.openArtistByName(name, track, hl = hl, gl = gl, cookie = authCookie) },
+                onStartMix = { track -> viewModel.startMix(track, listOf(track), hl = hl, gl = gl, cookie = authCookie) },
+                onClearQueue = { viewModel.resetMix() },
+                downloads = ui.downloads,
+                onDownload = { track ->
+                    onRequestDownload(track, authCookie, strings.storagePermissionNeeded)
+                },
+                onCancelDownload = { videoId -> viewModel.cancelDownload(videoId) },
+            )
+        }
+        }
+
         if (ui.showLogin) {
             LoginDialog(
                 strings = strings,
@@ -556,26 +949,32 @@ private fun BetterMusicApp(
             )
         }
 
-        if (ui.showNowPlaying && currentVideoId != null) {
-            NowPlayingSheetHost(
+        longPressedTrack?.let { target ->
+            TrackActionSheet(
                 strings = strings,
-                playerController = playerController,
-                likedIds = likedIds,
-                onDismiss = { viewModel.setShowNowPlaying(false) },
-                onToggleLike = { viewModel.toggleLikeSafe(it) },
-                onArtistClick = { name, track -> viewModel.openArtistByName(name, track, hl = hl, gl = gl, cookie = authCookie) },
-                onStartMix = { track -> viewModel.startMix(track, listOf(track), hl = hl, gl = gl, cookie = authCookie) },
-                onClearQueue = { viewModel.resetMix() },
-                downloads = ui.downloads,
-                onDownload = { track ->
-                    onRequestDownload(track, authCookie, strings.storagePermissionNeeded)
-                },
-                onCancelDownload = { videoId -> viewModel.cancelDownload(videoId) },
+                track = target,
+                isLiked = target.videoId in likedIds,
+                isCurrentlyPlaying = target.videoId == currentVideoId,
+                localPlaylists = localPlaylists,
+                remotePlaylists = ui.remotePlaylists,
+                downloadState = ui.downloads[target.videoId],
+                onDismiss = { longPressedTrack = null },
+                onToggleLike = { viewModel.toggleLikeSafe(target, hl = hl, gl = gl, cookie = authCookie) },
+                onDislike = { viewModel.dislikeTrack(target, hl = hl, gl = gl, cookie = authCookie) },
+                onPlayNext = { playerController.playNextInQueue(target) },
+                onAddToQueue = { playerController.addToQueue(target) },
+                onStartMix = { viewModel.startMix(target, listOf(target), hl = hl, gl = gl, cookie = authCookie) },
+                onArtistClick = { name -> viewModel.openArtistByName(name, target, hl = hl, gl = gl, cookie = authCookie) },
+                onAddToLocalPlaylist = { plId, tr -> settingsStore.addTrackToLocalPlaylist(plId, tr) },
+                onAddToRemotePlaylist = { plId, tr -> viewModel.addTrackToRemotePlaylist(plId, tr.videoId, hl = hl, gl = gl, cookie = authCookie) },
+                onDownload = { onRequestDownload(target, authCookie, strings.storagePermissionNeeded) },
+                onCancelDownload = { viewModel.cancelDownload(target.videoId) },
             )
         }
 
         if (ui.artistPickerChoices.isNotEmpty()) {
             Dialog(onDismissRequest = { viewModel.clearArtistPicker() }) {
+                ImmersiveDialogBarsEffect()
                 Surface(
                     shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -690,6 +1089,7 @@ private fun BetterMusicApp(
                 }
             }
         }
+        }
     }
 }
 
@@ -705,6 +1105,7 @@ private fun MiniPlayerBarHost(
             playback = playback,
             onExpand = onExpand,
             onTogglePlay = { playerController.togglePlayPause() },
+            onPrev = { playerController.skipPrevious() },
             onNext = { playerController.skipNext() },
             strings = strings,
         )
@@ -716,8 +1117,14 @@ private fun NowPlayingSheetHost(
     strings: UiStrings,
     playerController: PlayerController,
     likedIds: Set<String>,
+    targetLanguage: String,
+    localPlaylists: List<com.mmsalww.dev.betamusic.data.LocalPlaylist>,
+    remotePlaylists: List<com.mmsalww.dev.betamusic.data.RemotePlaylist>,
     onDismiss: () -> Unit,
     onToggleLike: (Track) -> Unit,
+    onDislike: (Track) -> Unit,
+    onAddToLocalPlaylist: (String, Track) -> Unit,
+    onAddToRemotePlaylist: (String, Track) -> Unit,
     onArtistClick: (String, Track?) -> Unit,
     onStartMix: (Track) -> Unit,
     onClearQueue: () -> Unit,
@@ -731,12 +1138,18 @@ private fun NowPlayingSheetHost(
         strings = strings,
         playback = playback,
         isLiked = current.videoId in likedIds,
+        targetLanguage = targetLanguage,
+        localPlaylists = localPlaylists,
+        remotePlaylists = remotePlaylists,
         onDismiss = onDismiss,
         onTogglePlay = { playerController.togglePlayPause() },
         onPrev = { playerController.skipPrevious() },
         onNext = { playerController.skipNext() },
         onSeek = { playerController.seekTo(it) },
         onToggleLike = onToggleLike,
+        onDislike = onDislike,
+        onAddToLocalPlaylist = onAddToLocalPlaylist,
+        onAddToRemotePlaylist = onAddToRemotePlaylist,
         onSetSleepTimer = { playerController.setSleepTimer(it) },
         onArtistClick = { name -> onArtistClick(name, current) },
         onPlayNext = { playerController.playNextInQueue(current) },

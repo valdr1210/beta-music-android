@@ -149,35 +149,55 @@ private fun buildAmoledScheme(accent: AccentPalette, custom: Color?): ColorSchem
     )
 }
 
+private fun buildUnifiedDarkScheme(accent: AccentPalette, custom: Color?): ColorScheme {
+    val prim = custom ?: accent.primaryDark
+    val onPrim = if (custom != null) onColorFor(prim) else Color(0xFF181320)
+    return darkColorScheme(
+        primary = prim,
+        onPrimary = onPrim,
+        primaryContainer = Color(0xFF141416),
+        onPrimaryContainer = prim,
+        secondary = prim,
+        onSecondary = onPrim,
+        secondaryContainer = prim.copy(alpha = 0.14f),
+        onSecondaryContainer = Color(0xFFF2F0F5),
+        background = Color(0xFF000000),
+        onBackground = Color(0xFFF2F0F5),
+        surface = Color(0xFF000000),
+        onSurface = Color(0xFFF2F0F5),
+        surfaceVariant = Color(0xFF141416),
+        onSurfaceVariant = Color(0xFFA6A1AD),
+        surfaceContainerLowest = Color(0xFF000000),
+        surfaceContainerLow = Color(0xFF0B0B0B),
+        surfaceContainer = Color(0xFF141416),
+        surfaceContainerHigh = Color(0xFF1A1A1E),
+        surfaceContainerHighest = Color(0xFF222227),
+        outline = Color(0x28FFFFFF),
+        outlineVariant = Color(0x14FFFFFF),
+        error = Color(0xFFFFB4AB),
+    )
+}
+
 @Composable
 fun BetterMusicTheme(
-    style: AppThemeStyle = AppThemeStyle.MD3,
+    style: AppThemeStyle = AppThemeStyle.AMOLED,
     palette: AccentPalette = AccentPalette.LAVENDER,
     gruvboxAccent: GruvboxAccent = GruvboxAccent.YELLOW,
     customAccent: Color? = null,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val isDarkScheme = style == AppThemeStyle.GRUVBOX || style == AppThemeStyle.AMOLED || darkTheme
-    val colorScheme = when {
-        style == AppThemeStyle.GRUVBOX -> buildGruvboxScheme(gruvboxAccent, customAccent)
-        style == AppThemeStyle.AMOLED -> buildAmoledScheme(palette, customAccent)
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val ctx = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        }
-        darkTheme -> buildMd3DarkScheme(palette, customAccent)
-        else -> buildMd3LightScheme(palette, customAccent)
-    }
+    // Unified black-gray theme matching PC client, with customizable accent colors
+    val colorScheme = buildUnifiedDarkScheme(palette, customAccent)
 
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             val insetsController = WindowInsetsControllerCompat(window, view)
-            insetsController.isAppearanceLightStatusBars = !isDarkScheme
-            insetsController.isAppearanceLightNavigationBars = !isDarkScheme
+            insetsController.isAppearanceLightStatusBars = false
+            insetsController.isAppearanceLightNavigationBars = false
         }
     }
 

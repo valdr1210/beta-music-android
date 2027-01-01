@@ -148,4 +148,42 @@ object LyricsClient {
         }
         return out.sortedBy { it.timeMs }
     }
+
+    suspend fun translateAndRomanize(
+        lines: List<LyricLine>,
+        targetLang: String,
+    ): Pair<List<LyricLine>, List<LyricLine>> = withContext(Dispatchers.IO) {
+        if (lines.isEmpty()) return@withContext emptyList<LyricLine>() to emptyList()
+        val tl = targetLang.substringBefore('_').lowercase(java.util.Locale.ROOT).ifBlank { "en" }
+        val joined = lines.joinToString("\n") { it.text.replace("\n", " ") }
+        val encoded = URLEncoder.encode(joined, "UTF-8")
+        val url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$tl&dt=t&dt=rm&q=$encoded"
+        val body = getJsonString(url) ?: return@withContext emptyList<LyricLine>() to emptyList()
+        val translatedFull = StringBuilder()
+        val romanFull = StringBuilder()
+        runCatching {
+            val root = json.parseToJsonElement(body).jsonArray
+            val sentences = root.getOrNull(0)?.jsonArray.orEmpty()
+            for (el in sentences) {
+                val seg = el.jsonArray
+                val tr = seg.getOrNull(0)?.jsonPrimitive?.contentOrNull
+                if (!tr.isNullOrEmpty()) translatedFull.append(tr)
+                val rm = seg.getOrNull(3)?.jsonPrimitive?.contentOrNull
+                if (!rm.isNullOrEmpty()) romanFull.append(rm)
+            }
+        }
+        val trLines = translatedFull.toString().split("\n")
+        val rmLines = romanFull.toString().split("\n")
+        val translated = if (trLines.size == lines.size) {
+            lines.mapIndexed { i, l -> LyricLine(l.timeMs, trLines[i].trim().ifBlank { l.text }) }
+        } else {
+            emptyList()
+        }
+        val romanized = if (rmLines.size == lines.size && romanFull.isNotBlank()) {
+            lines.mapIndexed { i, l -> LyricLine(l.timeMs, rmLines[i].trim().ifBlank { l.text }) }
+        } else {
+            emptyList()
+        }
+        translated to romanized
+    }
 }

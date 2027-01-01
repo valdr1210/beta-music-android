@@ -15,14 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,14 +42,46 @@ fun LoginDialog(
     onDismiss: () -> Unit,
     onSignedIn: (String) -> Unit,
 ) {
-    var readyCookie by remember { mutableStateOf<String?>(null) }
     var didFinishSignIn by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    fun tryAutoComplete(currentUrl: String?) {
+        if (didFinishSignIn) return
+        val cm = CookieManager.getInstance()
+        val cookie = cm.getCookie("https://music.youtube.com").orEmpty()
+        val cookieNames = cookie.split(';').mapNotNull { part ->
+            val eq = part.indexOf('=')
+            if (eq > 0) part.substring(0, eq).trim() else null
+        }.toSet()
+        val hasAuth = "SAPISID" in cookieNames ||
+            "__Secure-3PAPISID" in cookieNames ||
+            "__Secure-1PAPISID" in cookieNames
+        if (!hasAuth) return
+        val parsed = runCatching { android.net.Uri.parse(currentUrl.orEmpty()) }.getOrNull()
+        val isHttps = parsed?.scheme?.equals("https", ignoreCase = true) == true
+        val host = parsed?.host?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val onYoutube = host == "music.youtube.com" || host == "www.youtube.com" || host == "m.youtube.com"
+        if (isHttps && onYoutube) {
+            didFinishSignIn = true
+            cm.flush()
+            onSignedIn(cookie)
+        }
+    }
+
+    // Active 500ms poller so 2FA / SPA redirects that don't fire onPageFinished still auto-close immediately
+    LaunchedEffect(Unit) {
+        while (!didFinishSignIn) {
+            kotlinx.coroutines.delay(500)
+            val url = webViewRef?.url
+            tryAutoComplete(url)
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        com.mmsalww.dev.betamusic.ui.components.ImmersiveDialogBarsEffect()
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface,
@@ -78,20 +109,6 @@ fun LoginDialog(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    val cookie = readyCookie
-                    if (cookie != null) {
-                        FilledTonalButton(
-                            onClick = {
-                                if (!didFinishSignIn) {
-                                    didFinishSignIn = true
-                                    onSignedIn(cookie)
-                                }
-                            },
-                            modifier = Modifier.padding(end = 8.dp),
-                        ) {
-                            Text(strings.done)
-                        }
-                    }
                 }
 
                 AndroidView(
@@ -106,7 +123,11 @@ fun LoginDialog(
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
                             CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+                            fun checkAutoFinish(url: String?) {
+                                tryAutoComplete(url)
+                            }
 
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
@@ -127,29 +148,23 @@ fun LoginDialog(
                                     return !allowed
                                 }
 
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    checkAutoFinish(url)
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
-                                    val cookie = CookieManager.getInstance().getCookie("https://music.youtube.com").orEmpty()
-                                    val cookieNames = cookie.split(';').mapNotNull { part ->
-                                        val eq = part.indexOf('=')
-                                        if (eq > 0) part.substring(0, eq).trim() else null
-                                    }.toSet()
-                                    val hasAuth = "SAPISID" in cookieNames || "__Secure-3PAPISID" in cookieNames
-                                    val parsed = runCatching { android.net.Uri.parse(url.orEmpty()) }.getOrNull()
-                                    val isHttps = parsed?.scheme?.equals("https", ignoreCase = true) == true
-                                    val host = parsed?.host?.lowercase(java.util.Locale.ROOT)
-                                    if (hasAuth && isHttps && host == "music.youtube.com" && !didFinishSignIn) {
-                                        didFinishSignIn = true
-                                        readyCookie = cookie
-                                        CookieManager.getInstance().flush()
-                                        onSignedIn(cookie)
-                                    } else if (hasAuth) {
-                                        readyCookie = cookie
-                                    }
+                                    checkAutoFinish(url)
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                    super.doUpdateVisitedHistory(view, url, isReload)
+                                    checkAutoFinish(url)
                                 }
                             }
 
-                            loadUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com")
+                            loadUrl("https://accounts.google.com/ServiceLogin?prompt=select_account&service=youtube&continue=https%3A%2F%2Fmusic.youtube.com")
                         }
                     },
                     onRelease = { view ->

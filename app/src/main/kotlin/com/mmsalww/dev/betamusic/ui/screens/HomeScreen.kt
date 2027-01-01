@@ -84,6 +84,10 @@ import com.mmsalww.dev.betamusic.R
 import com.mmsalww.dev.betamusic.data.AccountInfo
 import com.mmsalww.dev.betamusic.data.HomeShelf
 import com.mmsalww.dev.betamusic.data.Track
+import androidx.compose.foundation.combinedClickable
+import com.mmsalww.dev.betamusic.ui.components.LocalOnTrackLongPress
+import com.mmsalww.dev.betamusic.ui.components.UncutBadge
+import com.mmsalww.dev.betamusic.ui.components.rememberIsUncutTrack
 import com.mmsalww.dev.betamusic.ui.components.ArtworkBox
 import com.mmsalww.dev.betamusic.ui.components.TrackRow
 import com.mmsalww.dev.betamusic.ui.i18n.AppLanguage
@@ -191,17 +195,22 @@ fun HomeScreen(
         (quickItems + filteredShelves.flatMap { it.items }).distinctBy { it.videoId }
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // Compact header matching official YT Music layout
-        item {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isTablet = configuration.screenWidthDp >= 840
+    val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !isTablet
+
+    if (isLandscape) {
+        val tileSize = ((configuration.screenHeightDp - 165).coerceIn(112, 178)).dp
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(top = 6.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -209,64 +218,215 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    BetterMusicLogoMark(modifier = Modifier.size(34.dp))
+                    BetterMusicLogoMark(modifier = Modifier.size(26.dp))
                     Text(
                         text = strings.appName,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                 }
-
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onOpenSearch) {
+                    IconButton(onClick = onOpenSearch, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Search, contentDescription = strings.tabSearch, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = onOpenAccount, modifier = Modifier.size(36.dp)) {
                         Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = strings.tabSearch,
-                            tint = MaterialTheme.colorScheme.onBackground,
+                            imageVector = if (isSignedIn) Icons.Rounded.VerifiedUser else Icons.Rounded.AccountCircle,
+                            contentDescription = if (isSignedIn) strings.accountLabel else strings.signIn,
+                            modifier = Modifier.size(22.dp),
                         )
                     }
-                    IconButton(onClick = onOpenAccount) {
-                        if (isSignedIn && accountInfo.avatarUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = accountInfo.avatarUrl,
-                                contentDescription = accountInfo.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape),
+                }
+            }
+            if (isLoading && mixPool.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                }
+            } else {
+                LazyRow(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (mixPool.isNotEmpty()) {
+                        item(key = "landscape_mix") {
+                            YourMixWaveCard(
+                                title = strings.yourMixTitle,
+                                isPlaying = isMixActive && isPlaying,
+                                onClick = {
+                                    if (isMixActive) {
+                                        onTogglePlayPause()
+                                    } else {
+                                        val queue = buildSmartMixQueue(
+                                            pool = mixPool,
+                                            likedIds = likedIds,
+                                            recentTracks = recentTracks,
+                                            currentVideoId = currentVideoId,
+                                        )
+                                        if (queue.isNotEmpty()) {
+                                            if (onStartMix != null) onStartMix(queue.first(), queue)
+                                            else onPlayTrack(queue.first(), queue)
+                                        }
+                                    }
+                                },
+                                compact = true,
+                                modifier = Modifier.size(tileSize),
                             )
-                        } else {
+                        }
+                    }
+                    items(mixPool, key = { "ls_${it.videoId}" }) { track ->
+                        val onLongPress = LocalOnTrackLongPress.current
+                        val isUncut = rememberIsUncutTrack(track)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .size(tileSize)
+                                .clip(RoundedCornerShape(18.dp))
+                                .combinedClickable(
+                                    onClick = { onPlayTrack(track, mixPool) },
+                                    onLongClick = { onLongPress?.invoke(track) },
+                                ),
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                ArtworkBox(
+                                    url = track.artworkUrl,
+                                    contentDescription = track.title,
+                                    modifier = Modifier.fillMaxSize(),
+                                    cornerRadius = 18,
+                                    hdSize = 360,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.BottomCenter)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                                            ),
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                ) {
+                                    Column {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = track.title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            if (isUncut) {
+                                                UncutBadge(size = 13.dp)
+                                            }
+                                        }
+                                        if (track.artist.isNotBlank()) {
+                                            Text(
+                                                text = track.artist,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White.copy(alpha = 0.8f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Compact header matching official YT Music layout (hidden on tablets where top bar provides brand/search/account)
+        if (!isTablet) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        BetterMusicLogoMark(modifier = Modifier.size(34.dp))
+                        Text(
+                            text = strings.appName,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onOpenSearch) {
                             Icon(
-                                imageVector = if (isSignedIn) Icons.Rounded.VerifiedUser else Icons.Rounded.AccountCircle,
-                                contentDescription = if (isSignedIn) accountInfo.name.ifBlank { strings.accountLabel } else strings.signIn,
-                                tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = strings.tabSearch,
+                                tint = MaterialTheme.colorScheme.onBackground,
                             )
+                        }
+                        IconButton(onClick = onOpenAccount) {
+                            if (isSignedIn && accountInfo.avatarUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = accountInfo.avatarUrl,
+                                    contentDescription = accountInfo.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isSignedIn) Icons.Rounded.VerifiedUser else Icons.Rounded.AccountCircle,
+                                    contentDescription = if (isSignedIn) accountInfo.name.ifBlank { strings.accountLabel } else strings.signIn,
+                                    tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Mood / genre chips
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(displayChips, key = { it }) { chip ->
-                    FilterChip(
-                        selected = false,
-                        onClick = { onChipClick(chip) },
-                        label = { Text(chip, maxLines = 1) },
-                        shape = RoundedCornerShape(10.dp),
-                    )
+        // Mood / genre chips (hidden on tablets to match desktop layout)
+        if (!isTablet) {
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(displayChips, key = { it }) { chip ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onChipClick(chip) },
+                            label = { Text(chip, maxLines = 1) },
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                    }
                 }
             }
         }
 
-        // Sign-in prompt pill when not logged in
-        if (!isSignedIn) {
+        // Sign-in prompt pill when not logged in (hidden on tablets where account card sits in sidebar)
+        if (!isSignedIn && !isTablet) {
             item {
                 Surface(
                     modifier = Modifier
@@ -590,6 +750,7 @@ private fun YourMixWaveCard(
     isPlaying: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val baseColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -610,11 +771,10 @@ private fun YourMixWaveCard(
         )
     }
 
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(if (compact) 18.dp else 24.dp)
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .height(280.dp)
+            .then(if (compact) Modifier else Modifier.fillMaxWidth().height(280.dp))
             .clip(shape)
             .background(baseColor)
             .border(1.dp, accent.copy(alpha = 0.16f), shape)
@@ -626,8 +786,7 @@ private fun YourMixWaveCard(
             var timeSec by remember { mutableFloatStateOf(0f) }
             val lifecycleOwner = LocalLifecycleOwner.current
 
-            LaunchedEffect(lifecycleOwner, isPlaying) {
-                if (!isPlaying) return@LaunchedEffect
+            LaunchedEffect(lifecycleOwner) {
                 lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     val startNanos = withFrameNanos { it }
                     var lastTick = 0L
@@ -664,44 +823,69 @@ private fun YourMixWaveCard(
                 ),
                 label = "mixPhase",
             )
+            val c0 = shaderColors[0]
             val c1 = shaderColors[1]
             val c2 = shaderColors[2]
             val c3 = shaderColors[3]
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val x1 = w * (0.28f + 0.16f * kotlin.math.cos(phase))
-                val y1 = h * (0.38f + 0.22f * kotlin.math.sin(phase))
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(c1.copy(alpha = 0.62f), Color.Transparent),
-                        center = Offset(x1, y1),
-                        radius = w * 0.58f,
+                val sin = kotlin.math.sin(phase)
+                val cos = kotlin.math.cos(phase)
+
+                // Base: slowly rotating diagonal gradient (dark -> mid) instead of a flat fill
+                val dx = w * 0.5f * cos
+                val dy = h * 0.5f * sin
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(c0, c1.copy(alpha = 0.85f), c0),
+                        start = Offset(w * 0.5f - dx, h * 0.5f - dy),
+                        end = Offset(w * 0.5f + dx, h * 0.5f + dy),
                     ),
-                    center = Offset(x1, y1),
-                    radius = w * 0.58f,
                 )
-                val x2 = w * (0.72f + 0.18f * kotlin.math.sin(phase * 1.15f))
-                val y2 = h * (0.62f + 0.24f * kotlin.math.cos(phase * 0.9f))
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(c2.copy(alpha = 0.55f), Color.Transparent),
-                        center = Offset(x2, y2),
-                        radius = w * 0.54f,
-                    ),
-                    center = Offset(x2, y2),
-                    radius = w * 0.54f,
+
+                // Soft glowing blobs, screen-blended and driven by integer multiples of the
+                // phase so the loop restarts seamlessly (no visible jump every 12s)
+                fun blob(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(color.copy(alpha = alpha), color.copy(alpha = alpha * 0.35f), Color.Transparent),
+                            center = Offset(cx, cy),
+                            radius = r,
+                        ),
+                        center = Offset(cx, cy),
+                        radius = r,
+                        blendMode = androidx.compose.ui.graphics.BlendMode.Screen,
+                    )
+                }
+                blob(
+                    w * (0.28f + 0.18f * kotlin.math.cos(phase)),
+                    h * (0.40f + 0.24f * kotlin.math.sin(phase)),
+                    w * 0.62f, c2, 0.62f,
                 )
-                val x3 = w * (0.50f + 0.22f * kotlin.math.cos(phase * 0.8f + 2.1f))
-                val y3 = h * (0.22f + 0.20f * kotlin.math.sin(phase * 1.3f + 1.0f))
-                drawCircle(
+                blob(
+                    w * (0.74f + 0.16f * kotlin.math.sin(phase * 2f)),
+                    h * (0.62f + 0.22f * kotlin.math.cos(phase * 1f)),
+                    w * 0.56f, c3, 0.55f,
+                )
+                blob(
+                    w * (0.50f + 0.24f * kotlin.math.cos(phase * 2f + 2.1f)),
+                    h * (0.20f + 0.20f * kotlin.math.sin(phase * 3f + 1.0f)),
+                    w * 0.50f, c1, 0.60f,
+                )
+                blob(
+                    w * (0.16f + 0.14f * kotlin.math.sin(phase * 3f + 0.7f)),
+                    h * (0.82f + 0.12f * kotlin.math.cos(phase * 2f + 1.6f)),
+                    w * 0.42f, c3, 0.40f,
+                )
+
+                // Gentle vignette to add depth, same idea as the real shader
+                drawRect(
                     brush = Brush.radialGradient(
-                        colors = listOf(c3.copy(alpha = 0.45f), Color.Transparent),
-                        center = Offset(x3, y3),
-                        radius = w * 0.48f,
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.38f)),
+                        center = Offset(w * 0.5f, h * 0.5f),
+                        radius = kotlin.math.max(w, h) * 0.78f,
                     ),
-                    center = Offset(x3, y3),
-                    radius = w * 0.48f,
                 )
             }
         }
@@ -749,7 +933,7 @@ private fun YourMixWaveCard(
 }
 
 @Composable
-private fun BetterMusicLogoMark(modifier: Modifier = Modifier) {
+internal fun BetterMusicLogoMark(modifier: Modifier = Modifier) {
     val bgColor = Color(0xFF1D1B20)
     val ringColor = Color(0xFF938F99)
     val playColor = MaterialTheme.colorScheme.primary

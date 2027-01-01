@@ -27,6 +27,13 @@ data class HomeFeed(
     val shelves: List<HomeShelf> = emptyList(),
 )
 
+data class ResolvedStream(
+    val url: String,
+    val userAgent: String,
+    val clientName: String,
+    val mimeType: String = "",
+)
+
 object InnerTubeClient {
     private val json = Json { ignoreUnknownKeys = true }
     private const val BASE = "https://music.youtube.com/youtubei/v1"
@@ -70,6 +77,7 @@ object InnerTubeClient {
     private fun buildSapisidHash(cookie: String): String? {
         val sapisid = extractCookieValue(cookie, "SAPISID")
             ?: extractCookieValue(cookie, "__Secure-3PAPISID")
+            ?: extractCookieValue(cookie, "__Secure-1PAPISID")
             ?: return null
         val ts = System.currentTimeMillis() / 1000L
         val raw = "$ts $sapisid $ORIGIN"
@@ -157,7 +165,7 @@ object InnerTubeClient {
         val body = buildJsonObject {
             put("context", webContext(hl, gl, signedIn = !cookie.isNullOrBlank()))
             put("query", query.trim())
-            put("params", "EgWKAQIIAWoMEAMQBBAJEAoQBRAV")
+            put("params", "EgWKAQIIAWoKEAMQBBAJEAoQBQ==")
         }
         val root = postJson(
             endpoint = "search",
@@ -169,6 +177,307 @@ object InnerTubeClient {
         val found = mutableListOf<Track>()
         collectResponsiveItems(root, found)
         found.distinctBy { it.videoId }
+    }
+
+    suspend fun fetchSearchSuggestions(
+        query: String,
+        hl: String = "ru",
+        gl: String = "RU",
+        cookie: String? = null,
+    ): List<String> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        val body = buildJsonObject {
+            put("context", webContext(hl, gl, signedIn = !cookie.isNullOrBlank()))
+            put("input", query.trim())
+        }
+        val root = postJson(
+            endpoint = "music/get_search_suggestions",
+            body = body,
+            userAgent = WEB_UA,
+            cookie = cookie,
+        ) ?: return@withContext emptyList()
+        val out = mutableListOf<String>()
+        collectSuggestions(root, out)
+        out.distinct().take(8)
+    }
+
+    private fun collectSuggestions(node: JsonElement, out: MutableList<String>) {
+        when (node) {
+            is JsonObject -> {
+                val sugg = node["searchSuggestionRenderer"].asObj()
+                if (sugg != null) {
+                    val text = sugg["navigationEndpoint"].asObj()
+                        ?.get("searchEndpoint").asObj()
+                        ?.get("query").asStr()
+                        ?: plainRunsText(sugg["suggestion"])
+                    if (text.isNotBlank()) out.add(text)
+                    return
+                }
+                node.values.forEach { collectSuggestions(it, out) }
+            }
+            is JsonArray -> node.forEach { collectSuggestions(it, out) }
+            else -> Unit
+        }
+    }
+
+    suspend fun searchFiltered(
+        query: String,
+        filter: String,
+        hl: String = "ru",
+        gl: String = "RU",
+        cookie: String? = null,
+    ): SearchResults = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext SearchResults()
+        if (filter == "all") return@withContext searchAll(query, hl = hl, gl = gl, cookie = cookie)
+        val params = when (filter) {
+            "songs" -> "EgWKAQIIAWoKEAMQBBAJEAoQBQ=="
+            "artists" -> "EgWKAQIgAWoKEAMQBBAJEAoQBQ=="
+            "albums" -> "EgWKAQIYAWoKEAMQBBAJEAoQBQ=="
+            "playlists" -> "EgWKAQIoAWoKEAMQBBAJEAoQBQ=="
+            else -> null
+        }
+        val body = buildJsonObject {
+            put("context", webContext(hl, gl, signedIn = !cookie.isNullOrBlank()))
+            put("query", query.trim())
+            if (params != null) put("params", params)
+        }
+        val root = postJson(
+            endpoint = "search",
+            body = body,
+            userAgent = WEB_UA,
+            cookie = cookie,
+        ) ?: return@withContext SearchResults()
+
+        val artists = mutableListOf<ArtistResult>()
+        val tracks = mutableListOf<Track>()
+        val albums = mutableListOf<AlbumSearchResult>()
+        val playlists = mutableListOf<RemotePlaylist>()
+        when (filter) {
+            "songs" -> collectResponsiveItems(root, tracks)
+            "artists" -> collectSearchResults(root, artists, mutableListOf())
+            "albums" -> collectBrowseCards(root, albums, null)
+            "playlists" -> collectBrowseCards(root, null, playlists)
+            else -> collectSearchResults(root, artists, tracks)
+        }
+        SearchResults(
+            artists = artists.distinctBy { it.browseId }.take(20),
+            tracks = tracks.distinctBy { it.videoId }.take(40),
+            albums = albums.distinctBy { it.browseId }.take(20),
+            playlists = playlists.distinctBy { it.playlistId }.take(20),
+        )
+    }
+
+    private fun collectBrowseCards(
+        node: JsonElement,
+        albums: MutableList<AlbumSearchResult>?,
+        playlists: MutableList<RemotePlaylist>?,
+    ) {
+        when (node) {
+            is JsonObject -> {
+                val item = node["musicResponsiveListItemRenderer"].asObj()
+                if (item != null) {
+                    val browseId = item["navigationEndpoint"].asObj()
+                        ?.get("browseEndpoint").asObj()
+                        ?.get("browseId").asStr()
+                        .orEmpty()
+                    val flex = item["flexColumns"].asArr().orEmpty()
+                    val title = runText(flex.getOrNull(0)).orEmpty()
+                    val subtitle = runsJoined(flex.getOrNull(1))
+                    val art = item["thumbnail"].asObj()
+                        ?.get("musicThumbnailRenderer").asObj()
+                        ?.get("thumbnail").asObj()
+                        ?.get("thumbnails").asArr()
+                        ?.lastOrNull().asObj()?.get("url").asStr()
+                        .orEmpty()
+                    if (title.isNotBlank() && browseId.isNotBlank()) {
+                        if (albums != null && (browseId.startsWith("MPREb_") || browseId.startsWith("OLAK"))) {
+                            albums.add(AlbumSearchResult(browseId, title, subtitle, art))
+                        }
+                        if (playlists != null && (browseId.startsWith("VL") || browseId.startsWith("PL") || browseId.startsWith("RDCLAK"))) {
+                            val pid = browseId.removePrefix("VL")
+                            playlists.add(RemotePlaylist(pid, title, subtitle, art))
+                        }
+                    }
+                    return
+                }
+                node.values.forEach { collectBrowseCards(it, albums, playlists) }
+            }
+            is JsonArray -> node.forEach { collectBrowseCards(it, albums, playlists) }
+            else -> Unit
+        }
+    }
+
+    suspend fun setLikeStatus(
+        videoId: String,
+        status: String,
+        cookie: String,
+        hl: String = "ru",
+        gl: String = "RU",
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (videoId.isBlank() || cookie.isBlank()) return@withContext false
+        val endpoint = when (status) {
+            "like" -> "like/like"
+            "dislike" -> "like/dislike"
+            else -> "like/removelike"
+        }
+        val body = buildJsonObject {
+            put("context", webContext(hl, gl, signedIn = true))
+            putJsonObject("target") {
+                put("videoId", videoId)
+            }
+        }
+        postJson(endpoint = endpoint, body = body, userAgent = WEB_UA, cookie = cookie) != null
+    }
+
+    suspend fun fetchUserPlaylists(
+        cookie: String,
+        hl: String = "ru",
+        gl: String = "RU",
+    ): List<RemotePlaylist> = withContext(Dispatchers.IO) {
+        if (cookie.isBlank()) return@withContext emptyList()
+        val body = buildJsonObject {
+            put("context", webContext(hl, gl, signedIn = true))
+            put("browseId", "FEmusic_liked_playlists")
+        }
+        val root = postJson(
+            endpoint = "browse",
+            body = body,
+            userAgent = WEB_UA,
+            cookie = cookie,
+        ) ?: return@withContext emptyList()
+        val out = mutableListOf<RemotePlaylist>()
+        collectUserPlaylists(root, out)
+        out.distinctBy { it.playlistId }
+    }
+
+    private fun collectUserPlaylists(node: JsonElement, out: MutableList<RemotePlaylist>) {
+        when (node) {
+            is JsonObject -> {
+                val twoRow = node["musicTwoRowItemRenderer"].asObj()
+                if (twoRow != null) {
+                    val browseId = twoRow["navigationEndpoint"].asObj()
+                        ?.get("browseEndpoint").asObj()
+                        ?.get("browseId").asStr()
+                        .orEmpty()
+                    val title = plainRunsText(twoRow["title"])
+                    val subtitle = plainRunsText(twoRow["subtitle"])
+                    val art = twoRow["thumbnailRenderer"].asObj()
+                        ?.get("musicThumbnailRenderer").asObj()
+                        ?.get("thumbnail").asObj()
+                        ?.get("thumbnails").asArr()
+                        ?.lastOrNull().asObj()?.get("url").asStr()
+                        .orEmpty()
+                    if (browseId.startsWith("VL") && title.isNotBlank() && browseId != "VLLM") {
+                        out.add(RemotePlaylist(browseId.removePrefix("VL"), title, subtitle, art))
+                    }
+                    return
+                }
+                node.values.forEach { collectUserPlaylists(it, out) }
+            }
+            is JsonArray -> node.forEach { collectUserPlaylists(it, out) }
+            else -> Unit
+        }
+    }
+
+    suspend fun fetchPlaylistPage(
+        playlistId: String,
+        fallbackTitle: String = "",
+        fallbackSubtitle: String = "",
+        fallbackArtwork: String = "",
+        hl: String = "ru",
+        gl: String = "RU",
+        cookie: String? = null,
+    ): AlbumPage? = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        if (cleanId.isBlank()) return@withContext null
+        val body = buildJsonObject {
+            put("context", webContext(hl, gl, signedIn = !cookie.isNullOrBlank()))
+            put("browseId", "VL$cleanId")
+        }
+        val root = postJson(
+            endpoint = "browse",
+            body = body,
+            userAgent = WEB_UA,
+            cookie = cookie,
+        ) ?: return@withContext null
+        val tracks = mutableListOf<Track>()
+        collectResponsiveItems(root, tracks)
+        AlbumPage(
+            browseId = "VL$cleanId",
+            title = fallbackTitle.ifBlank { cleanId },
+            subtitle = fallbackSubtitle,
+            artworkUrl = fallbackArtwork.ifBlank { tracks.firstOrNull()?.artworkUrl.orEmpty() },
+            tracks = tracks.distinctBy { it.videoId },
+        )
+    }
+
+    suspend fun createPlaylist(
+        title: String,
+        cookie: String,
+        hl: String = "ru",
+        gl: String = "RU",
+    ): String? = withContext(Dispatchers.IO) {
+        val clean = title.trim()
+        if (clean.isBlank() || cookie.isBlank()) return@withContext null
+        val body = buildJsonObject {
+            put("context", webContext(hl, gl, signedIn = true))
+            put("title", clean)
+            put("privacyStatus", "PRIVATE")
+        }
+        val root = postJson(
+            endpoint = "playlist/create",
+            body = body,
+            userAgent = WEB_UA,
+            cookie = cookie,
+        ) ?: return@withContext null
+        root["playlistId"].asStr()
+    }
+
+    suspend fun deletePlaylist(
+        playlistId: String,
+        cookie: String,
+        hl: String = "ru",
+        gl: String = "RU",
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        if (cleanId.isBlank() || cookie.isBlank()) return@withContext false
+        val body = buildJsonObject {
+            put("context", webContext(hl, gl, signedIn = true))
+            put("playlistId", cleanId)
+        }
+        postJson(
+            endpoint = "playlist/delete",
+            body = body,
+            userAgent = WEB_UA,
+            cookie = cookie,
+        ) != null
+    }
+
+    suspend fun addTrackToPlaylist(
+        playlistId: String,
+        videoId: String,
+        cookie: String,
+        hl: String = "ru",
+        gl: String = "RU",
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.removePrefix("VL").trim()
+        if (cleanId.isBlank() || videoId.isBlank() || cookie.isBlank()) return@withContext false
+        val body = buildJsonObject {
+            put("context", webContext(hl, gl, signedIn = true))
+            put("playlistId", cleanId)
+            put("actions", JsonArray(listOf(
+                buildJsonObject {
+                    put("action", "ACTION_ADD_VIDEO")
+                    put("addedVideoId", videoId)
+                },
+            )))
+        }
+        postJson(
+            endpoint = "browse/edit_playlist",
+            body = body,
+            userAgent = WEB_UA,
+            cookie = cookie,
+        ) != null
     }
 
     suspend fun fetchHomeFeed(
@@ -557,6 +866,12 @@ object InnerTubeClient {
     }
 
     suspend fun resolveAudioStreamUrl(videoId: String, cookie: String? = null): String? =
+        resolveAudioStreamCandidates(videoId, cookie = cookie).firstOrNull()?.url
+
+    suspend fun resolveAudioStreamCandidates(
+        videoId: String,
+        cookie: String? = null,
+    ): List<ResolvedStream> =
         withContext(Dispatchers.IO) {
             data class PlayerClient(
                 val url: String,
@@ -565,6 +880,10 @@ object InnerTubeClient {
                 val userAgent: String,
                 val useCookie: Boolean,
                 val extraOs: String? = null,
+                val extraOsVersion: String? = null,
+                val deviceMake: String? = null,
+                val deviceModel: String? = null,
+                val androidSdkVersion: Int? = null,
             )
 
             val clients = listOf(
@@ -575,6 +894,9 @@ object InnerTubeClient {
                     userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                     useCookie = false,
                     extraOs = "iOS",
+                    extraOsVersion = "18.3.2.22D82",
+                    deviceMake = "Apple",
+                    deviceModel = "iPhone16,2",
                 ),
                 PlayerClient(
                     url = "https://www.youtube.com/youtubei/v1/player",
@@ -582,17 +904,29 @@ object InnerTubeClient {
                     clientVersion = "1.62.27",
                     userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                     useCookie = false,
+                    extraOs = "Android",
+                    extraOsVersion = "12L",
+                    deviceMake = "Oculus",
+                    deviceModel = "Quest 3",
+                    androidSdkVersion = 32,
                 ),
                 PlayerClient(
                     url = "$BASE/player",
                     clientName = "ANDROID_MUSIC",
                     clientVersion = ANDROID_MUSIC_VERSION,
                     userAgent = "com.google.android.apps.youtube.music/$ANDROID_MUSIC_VERSION (Linux; U; Android 14)",
-                    useCookie = false,
+                    useCookie = !cookie.isNullOrBlank(),
+                    extraOs = "Android",
+                    extraOsVersion = "14",
+                    androidSdkVersion = 34,
                 ),
             )
 
+            val results = mutableListOf<ResolvedStream>()
+            val seenUrls = mutableSetOf<String>()
+
             for (c in clients) {
+                val t0 = android.os.SystemClock.elapsedRealtime()
                 val body = buildJsonObject {
                     putJsonObject("context") {
                         putJsonObject("client") {
@@ -600,10 +934,11 @@ object InnerTubeClient {
                             put("clientVersion", c.clientVersion)
                             put("hl", "en")
                             put("gl", "US")
-                            if (c.extraOs != null) {
-                                put("osName", c.extraOs)
-                                put("osVersion", "18.3.2.22D82")
-                            }
+                            c.extraOs?.let { put("osName", it) }
+                            c.extraOsVersion?.let { put("osVersion", it) }
+                            c.deviceMake?.let { put("deviceMake", it) }
+                            c.deviceModel?.let { put("deviceModel", it) }
+                            c.androidSdkVersion?.let { put("androidSdkVersion", it) }
                         }
                     }
                     put("videoId", videoId)
@@ -618,7 +953,7 @@ object InnerTubeClient {
                     cookie = if (c.useCookie) cookie else null,
                 )
                 if (root == null) {
-                    Log.d("BetterMusic", "player ${c.clientName} returned null for $videoId")
+                    AppLog.i("ITUBE", "${c.clientName} vid=$videoId NULL ms=${android.os.SystemClock.elapsedRealtime() - t0}")
                     continue
                 }
 
@@ -627,7 +962,7 @@ object InnerTubeClient {
                 val reason = playability?.get("reason").asStr()
                 val streamingData = root["streamingData"].asObj()
                 if (streamingData == null) {
-                    Log.d("BetterMusic", "player ${c.clientName} no streamingData: status=$status reason=$reason")
+                    AppLog.i("ITUBE", "${c.clientName} vid=$videoId status=$status reason=$reason ms=${android.os.SystemClock.elapsedRealtime() - t0}")
                     continue
                 }
                 val adaptive = streamingData["adaptiveFormats"].asArr().orEmpty()
@@ -637,26 +972,42 @@ object InnerTubeClient {
                     .mapNotNull { it.asObj() }
                     .filter {
                         it["mimeType"].asStr()?.startsWith("audio/") == true &&
-                            it["url"].asStr() != null
+                            !it["url"].asStr().isNullOrBlank()
                     }
 
-                val bestAudio = audioFormats
-                    .filter { it["mimeType"].asStr()?.startsWith("audio/mp4") == true }
-                    .maxByOrNull { it["bitrate"].asStr()?.toIntOrNull() ?: 0 }
-                    ?: audioFormats.maxByOrNull { it["bitrate"].asStr()?.toIntOrNull() ?: 0 }
+                fun bitrateOf(obj: JsonObject): Int =
+                    obj["bitrate"].asStr()?.toIntOrNull()
+                        ?: obj["averageBitrate"].asStr()?.toIntOrNull()
+                        ?: 0
 
-                val foundUrl = bestAudio?.get("url").asStr()
-                    ?: formats.mapNotNull { it.asObj() }
-                        .firstOrNull { it["url"].asStr() != null }
-                        ?.get("url").asStr()
+                val bestMp4 = audioFormats
+                    .filter { it["mimeType"].asStr()?.startsWith("audio/mp4") == true }
+                    .maxByOrNull(::bitrateOf)
+                val bestAny = audioFormats.maxByOrNull(::bitrateOf)
+                val fallbackMuxed = formats.mapNotNull { it.asObj() }
+                    .firstOrNull { !it["url"].asStr().isNullOrBlank() }
+
+                val picked = bestMp4 ?: bestAny ?: fallbackMuxed
+                val foundUrl = picked?.get("url").asStr()
+                val mimeType = picked?.get("mimeType").asStr().orEmpty()
 
                 if (!foundUrl.isNullOrBlank() && foundUrl.startsWith("https://", ignoreCase = true)) {
-                    Log.d("BetterMusic", "player ${c.clientName} OK for $videoId")
-                    return@withContext foundUrl
+                    if (seenUrls.add(foundUrl)) {
+                        AppLog.i("ITUBE", "${c.clientName} vid=$videoId OK mime=$mimeType host=${runCatching { java.net.URI(foundUrl).host }.getOrNull()} ms=${android.os.SystemClock.elapsedRealtime() - t0}")
+                        results.add(
+                            ResolvedStream(
+                                url = foundUrl,
+                                userAgent = c.userAgent,
+                                clientName = c.clientName,
+                                mimeType = mimeType,
+                            ),
+                        )
+                    }
+                } else {
+                    AppLog.i("ITUBE", "${c.clientName} vid=$videoId NO_URL status=$status reason=$reason ms=${android.os.SystemClock.elapsedRealtime() - t0}")
                 }
-                Log.d("BetterMusic", "player ${c.clientName} no playable URL: status=$status reason=$reason")
             }
-            null
+            results
         }
 
     private fun postAbsoluteJson(

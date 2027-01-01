@@ -20,8 +20,8 @@ android {
     applicationId = "com.mmsalww.dev.betamusic"
     minSdk = 26
     targetSdk = 36
-    versionCode = 17
-    versionName = "1.7.1"
+    versionCode = 18
+    versionName = "2.0.0"
   }
 
   signingConfigs {
@@ -93,6 +93,7 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.okhttp)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.zxing.android.embedded)
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests

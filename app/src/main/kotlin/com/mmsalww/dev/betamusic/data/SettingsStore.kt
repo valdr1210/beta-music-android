@@ -42,6 +42,12 @@ class SettingsStore(context: Context) {
     private val _accountInfo = MutableStateFlow(AccountInfo())
     val accountInfo: StateFlow<AccountInfo> = _accountInfo.asStateFlow()
 
+    private val _localPlaylists = MutableStateFlow<List<LocalPlaylist>>(emptyList())
+    val localPlaylists: StateFlow<List<LocalPlaylist>> = _localPlaylists.asStateFlow()
+
+    private val _searchHistory = MutableStateFlow<List<String>>(emptyList())
+    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
+
     private val pendingLikesAdded = mutableListOf<Track>()
     private val pendingLikesRemoved = mutableSetOf<String>()
     private val pendingHistoryAdded = mutableListOf<Track>()
@@ -98,6 +104,8 @@ class SettingsStore(context: Context) {
                 if (needsSaveHistory) saveTracks("history_tracks", mergedHistory)
             }
             _historyLoaded.value = true
+            _localPlaylists.value = loadLocalPlaylists()
+            _searchHistory.value = loadSearchHistory()
         }
     }
 
@@ -152,8 +160,51 @@ class SettingsStore(context: Context) {
         hideMixes = prefs.getBoolean("hide_mixes", false),
         hideVideos = prefs.getBoolean("hide_videos", true),
         newDesign = prefs.getBoolean("new_design", true),
-        uncutEnabled = prefs.getBoolean("uncut_enabled", false),
+        uncutEnabled = prefs.getBoolean("uncut_enabled", true),
+        eqEnabled = prefs.getBoolean("eq_enabled", false),
+        eqPreset = (prefs.getString("eq_preset", "default") ?: "default").let { if (it == "flat") "default" else it },
+        eqBands = (prefs.getString("eq_bands", null)
+            ?.split(',')
+            ?.mapNotNull { it.trim().toIntOrNull()?.coerceIn(-1500, 1500) }
+            ?.takeIf { it.size == 5 }) ?: listOf(0, 0, 0, 0, 0),
+        savedEqPresets = decodeEqPresets(prefs.getString("saved_eq_presets", null)),
+        bassBoostStrength = prefs.getInt("bass_boost_strength", 0),
+        loudnessNormEnabled = prefs.getBoolean("loudness_norm_enabled", false),
     )
+
+    private fun decodeEqPresets(raw: String?): List<EqPreset> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    val bArr = obj.optJSONArray("bands") ?: continue
+                    if (id.isEmpty() || name.isEmpty() || bArr.length() != 5) continue
+                    val bands = List(5) { idx -> bArr.optInt(idx, 0).coerceIn(-1500, 1500) }
+                    val bass = obj.optInt("bass", 0).coerceIn(0, 1000)
+                    add(EqPreset(id = id, name = name, bands = bands, bassBoost = bass))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeEqPresets(list: List<EqPreset>): String {
+        val arr = org.json.JSONArray()
+        for (p in list) {
+            val obj = org.json.JSONObject()
+            obj.put("id", p.id)
+            obj.put("name", p.name)
+            val bArr = org.json.JSONArray()
+            p.bands.take(5).forEach { bArr.put(it.coerceIn(-1500, 1500)) }
+            obj.put("bands", bArr)
+            obj.put("bass", p.bassBoost.coerceIn(0, 1000))
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
 
     fun update(transform: (AppSettings) -> AppSettings) {
         val next = _settings.updateAndGet(transform)
@@ -174,6 +225,12 @@ class SettingsStore(context: Context) {
             .putBoolean("hide_videos", next.hideVideos)
             .putBoolean("new_design", next.newDesign)
             .putBoolean("uncut_enabled", next.uncutEnabled)
+            .putBoolean("eq_enabled", next.eqEnabled)
+            .putString("eq_preset", next.eqPreset)
+            .putString("eq_bands", next.eqBands.take(5).joinToString(","))
+            .putString("saved_eq_presets", encodeEqPresets(next.savedEqPresets))
+            .putInt("bass_boost_strength", next.bassBoostStrength)
+            .putBoolean("loudness_norm_enabled", next.loudnessNormEnabled)
             .apply()
     }
 
@@ -263,6 +320,128 @@ class SettingsStore(context: Context) {
             }
             if (shouldSave) saveTracks("history_tracks", nextSnapshot)
         }
+    }
+
+    private fun loadLocalPlaylists(): List<LocalPlaylist> {
+        val raw = prefs.getString("local_playlists", null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<LocalPlaylist>>(raw) }.getOrDefault(emptyList())
+    }
+
+    private fun saveLocalPlaylists(playlists: List<LocalPlaylist>) {
+        ioScope.launch {
+            prefs.edit().putString("local_playlists", json.encodeToString(playlists)).apply()
+        }
+    }
+
+    fun createPlaylist(name: String): LocalPlaylist {
+        val clean = name.trim().ifBlank { "Playlist" }
+        val created = LocalPlaylist(
+            id = "lp_${System.currentTimeMillis()}_${(100..999).random()}",
+            name = clean,
+            tracks = emptyList(),
+            createdAtMs = System.currentTimeMillis(),
+        )
+        val next = _localPlaylists.updateAndGet { listOf(created) + it }
+        saveLocalPlaylists(next)
+        return created
+    }
+
+    fun renamePlaylist(id: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        val next = _localPlaylists.updateAndGet { list ->
+            list.map { if (it.id == id) it.copy(name = clean) else it }
+        }
+        saveLocalPlaylists(next)
+    }
+
+    fun deletePlaylist(id: String) {
+        val next = _localPlaylists.updateAndGet { list -> list.filterNot { it.id == id } }
+        saveLocalPlaylists(next)
+    }
+
+    fun addTrackToLocalPlaylist(playlistId: String, track: Track) {
+        val next = _localPlaylists.updateAndGet { list ->
+            list.map { pl ->
+                if (pl.id != playlistId || pl.tracks.any { it.videoId == track.videoId }) pl
+                else pl.copy(tracks = pl.tracks + track)
+            }
+        }
+        saveLocalPlaylists(next)
+    }
+
+    fun removeTrackFromLocalPlaylist(playlistId: String, videoId: String) {
+        val next = _localPlaylists.updateAndGet { list ->
+            list.map { pl ->
+                if (pl.id != playlistId) pl
+                else pl.copy(tracks = pl.tracks.filterNot { it.videoId == videoId })
+            }
+        }
+        saveLocalPlaylists(next)
+    }
+
+    fun moveTrackInLocalPlaylist(playlistId: String, fromIndex: Int, toIndex: Int) {
+        val next = _localPlaylists.updateAndGet { list ->
+            list.map { pl ->
+                if (pl.id != playlistId) return@map pl
+                if (fromIndex !in pl.tracks.indices || toIndex !in pl.tracks.indices || fromIndex == toIndex) return@map pl
+                val mutable = pl.tracks.toMutableList()
+                val item = mutable.removeAt(fromIndex)
+                mutable.add(toIndex, item)
+                pl.copy(tracks = mutable)
+            }
+        }
+        saveLocalPlaylists(next)
+    }
+
+    fun exportLocalPlaylistsJson(): String = json.encodeToString(_localPlaylists.value)
+
+    fun importLocalPlaylistsJson(raw: String): Int {
+        val parsed = runCatching { json.decodeFromString<List<LocalPlaylist>>(raw) }.getOrNull() ?: return 0
+        if (parsed.isEmpty()) return 0
+        val next = _localPlaylists.updateAndGet { existing ->
+            val existingIds = existing.mapTo(mutableSetOf()) { it.id }
+            val incoming = parsed.map { pl ->
+                if (pl.id.isBlank() || pl.id in existingIds) {
+                    pl.copy(id = "lp_${System.currentTimeMillis()}_${(1000..9999).random()}")
+                } else {
+                    pl
+                }
+            }
+            incoming + existing
+        }
+        saveLocalPlaylists(next)
+        return parsed.size
+    }
+
+    private fun loadSearchHistory(): List<String> {
+        val raw = prefs.getString("search_history", null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
+    }
+
+    private fun saveSearchHistory(items: List<String>) {
+        ioScope.launch {
+            prefs.edit().putString("search_history", json.encodeToString(items)).apply()
+        }
+    }
+
+    fun addSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        val next = _searchHistory.updateAndGet { cur ->
+            (listOf(clean) + cur.filterNot { it.equals(clean, ignoreCase = true) }).take(15)
+        }
+        saveSearchHistory(next)
+    }
+
+    fun removeSearchQuery(query: String) {
+        val next = _searchHistory.updateAndGet { cur -> cur.filterNot { it == query } }
+        saveSearchHistory(next)
+    }
+
+    fun clearSearchHistory() {
+        _searchHistory.value = emptyList()
+        saveSearchHistory(emptyList())
     }
 
     fun close() {
